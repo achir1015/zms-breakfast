@@ -58,8 +58,25 @@ final class Web: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate
             cfg.userContentController.addUserScript(WKUserScript(source: """
                 setTimeout(async function () { try {
                   var st = await BF.get('state');
-                  if (!st.has_users) { var r = await BF.api('setup', { uid: 'admin', name: '測試', pw: 'admin123' }); BF.setSession(r.session); await BF.api('demo_load', { history: true }); location.reload(); }
-                } catch (e) { console.error(e); } }, 2500);
+                  if (!st.has_users) { var r = await BF.api('setup', { uid: 'admin', name: '測試', pw: 'admin123' }); BF.setSession(r.session); await BF.api('demo_load', { history: true }); location.reload(); return; }
+                  // 實機自我測試：結果與截圖寫到 App 的 Documents/selftest.*（xcrun devicectl device copy from 取回）
+                  var R = { version: st.version, platform: st.platform, w: innerWidth, h: innerHeight }, t0 = Date.now();
+                  try {
+                    var m = await BF.api('menu', {});
+                    var it = m.items.find(function (i) { return !(i.combo && i.combo.length) && !(i.optgroups && i.optgroups.length) && !i.sold_out; });
+                    var o = await BF.api('order_create', { kind: '外帶', lines: [{ item_id: it.id, qty: 2 }] });
+                    R.order = { ok: !!o, item: it.name, id: o.id || (o.order && o.order.id) };
+                    var k = await BF.api('kds', {}); R.kds = Array.isArray(k) ? k.length : Object.keys(k || {}).length;
+                    var rp = await BF.api('report', {}); R.report = !!rp;
+                    var u = await BF.api('update_check', {}); R.update = u.none ? u.msg : ('new ' + u.version);
+                  } catch (e) { R.error = String(e && e.message || e); }
+                  R.ms = Date.now() - t0;
+                  var nav = document.querySelector('nav'), nr = nav && nav.getBoundingClientRect();
+                  R.nav = nr ? { top: Math.round(nr.top), h: Math.round(nr.height), hit: !!(document.elementFromPoint(40, nr.top + nr.height / 2) || {}).closest && !!document.elementFromPoint(40, nr.top + nr.height / 2).closest('nav') } : null;
+                  var tb = document.querySelector('.topbar'); R.topbarPadTop = tb && getComputedStyle(tb).paddingTop;
+                  await new Promise(function (ok) { setTimeout(ok, 800); });
+                  window.webkit.messageHandlers.zms.postMessage({ cmd: 'selftest', args: [JSON.stringify(R)] });
+                } catch (e) { console.error(e); } }, 4000);
                 """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         view = WKWebView(frame: .zero, configuration: cfg)
@@ -149,6 +166,13 @@ final class Web: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate
             replyHandler(true, nil)
         case "open_url":
             if let u = URL(string: s(0)), u.scheme == "https" { UIApplication.shared.open(u) }
+            replyHandler(true, nil)
+        case "selftest" where ProcessInfo.processInfo.arguments.contains("-autotest"):
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            try? s(0).write(to: docs.appendingPathComponent("selftest.json"), atomically: true, encoding: .utf8)
+            view.takeSnapshot(with: nil) { img, _ in
+                try? img?.pngData()?.write(to: docs.appendingPathComponent("selftest.png"))
+            }
             replyHandler(true, nil)
         default:
             replyHandler(nil, "unknown command \(cmd)")
