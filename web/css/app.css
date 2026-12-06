@@ -222,7 +222,9 @@ code { background: var(--bg3); padding: 1px 6px; border-radius: 4px; -webkit-use
   .nav { width: auto; flex-direction: row; overflow-x: auto; padding: 4px; padding-bottom: calc(4px + env(safe-area-inset-bottom)); }
   .nav button { min-width: 64px; }
   #v-pos.show { flex-direction: column; }
-  .pos-right { width: auto; border-left: 0; border-top: 1px solid var(--line); max-height: 52%; }
+  .view { overflow: hidden; }
+  .pos-left { min-height: 0; }
+  .pos-right { width: auto; border-left: 0; border-top: 1px solid var(--line); max-height: 52%; min-height: 0; overflow-y: auto; }
   .pos-items { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
   .item { min-height: 96px; } .item .ic { font-size: 28px; } .item .nm { font-size: 15px; }
   .live, .tb-title small, .clock { display: none; }

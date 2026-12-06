@@ -18,8 +18,8 @@
 | Windows 11 | ✅ 第一版 |
 | macOS（MacBook Pro） | ✅ 第一版（已簽章公證；USB 出單機走 CUPS） |
 | 線上版（HTML） | ✅ https://achir1015.github.io/zms-breakfast/ （免安裝；資料只存在這台裝置的瀏覽器，不能連出單機與別的手機） |
-| iPhone／iPad（線上安裝） | 之後 |
-| Android | 之後 |
+| iPhone／iPad（線上安裝） | ✅ https://achir1015.github.io/zms-breakfast/ios/ （Safari 打開安裝；資料存在本機，AirPrint 印收據） |
+| Android | ✅ Release 附 APK（資料存在本機；可接系統列印、備份分享） |
 
 ## 開發
 
@@ -32,7 +32,10 @@ python -m venv .venv
 .venv\Scripts\python tools\make_voice.py  # 真人語音（需要 data\hf_token.txt）
 .venv\Scripts\python tools\build_windows.py   # 安裝檔 → dist-installer\
 .venv\Scripts\python tools\make_pages.py      # 線上版 → docs\（推送到 main 後 GitHub Actions 自動部署）
+.venv\Scripts\python android\build.py          # Android APK → dist-android\（需要 android\local.properties 與金鑰 zmsbreakfast.jks）
 ```
+
+- iPhone／iPad：在 Mac 上 `ios/sync.sh` 複製 docs/ 進 App，`ios/build-ipa.sh` 產生 Ad Hoc .ipa（XcodeGen）。
 
 - 資料庫：內建 MariaDB（埠 3678，資料庫 zms_breakfast），資料在 `%LOCALAPPDATA%\ZMSBreakfast`。
 - 畫面：純 JavaScript（`web/`）；顧客線上預點頁在 `web/order/`。
