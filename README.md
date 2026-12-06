@@ -15,11 +15,11 @@
 
 | 平台 | 狀態 |
 |---|---|
-| Windows 11 | ✅ 第一版 |
-| macOS（MacBook Pro） | ✅ 第一版（已簽章公證；USB 出單機走 CUPS） |
+| Windows 11 | ✅ [下載安裝檔](https://github.com/achir1015/zms-breakfast/releases/latest/download/ZMSBreakfast-Setup-1.0.1.exe) |
+| macOS（MacBook Pro） | ✅ [下載 DMG](https://github.com/achir1015/zms-breakfast/releases/latest/download/ZMSBreakfast-1.0.1-mac.dmg)（已簽章公證；USB 出單機走 CUPS） |
 | 線上版（HTML） | ✅ https://achir1015.github.io/zms-breakfast/ （免安裝；資料只存在這台裝置的瀏覽器，不能連出單機與別的手機） |
 | iPhone／iPad（線上安裝） | ✅ https://achir1015.github.io/zms-breakfast/ios/ （Safari 打開安裝；資料存在本機，AirPrint 印收據） |
-| Android | ✅ Release 附 APK（資料存在本機；可接系統列印、備份分享） |
+| Android | ✅ [下載 APK](https://github.com/achir1015/zms-breakfast/releases/latest/download/ZMSBreakfast-1.0.1-android.apk)（手機瀏覽器點開即可下載安裝；資料存在本機，可接系統列印、備份分享）・程式在 [android/](android/) |
 
 ## 開發
 
