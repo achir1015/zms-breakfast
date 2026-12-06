@@ -52,7 +52,7 @@
   St.stations = async function (body) {
     const m = await BF.get('menu', { all: '1' });
     const canEdit = BF.can('KDS', 2);
-    const PR = { none: '只顯示在出單看板', net: '網路出單機', win: 'Windows 印表機（USB）' };
+    const PR = { none: '只顯示在出單看板', net: '網路出單機', win: '本機印表機（USB）' };
     body.append(h('div', { class: 'st-help card' }, h('b', {}, '出單分流：'), '每個品項指定一個工作站，一張訂單會自動拆成「鐵板單、煎台單、飲料單」分別出單；套餐裡的每一樣也會分到各自的站。',
       h('br'), h('b', {}, '斷線備援：'), '出單機沒有回應時，自動改印到「備援站」的出單機，並每分鐘重試；出單看板（平板／第二螢幕）一定看得到，不會漏單。'));
     const tbl = h('table', { class: 'tbl' }, h('tr', {}, ['工作站', '種類', '出單方式', '位址／印表機', '紙寬', '備援站', '', ''].map((x) => h('th', {}, x))));
@@ -68,14 +68,14 @@
   async function editStation(s, all) {
     const name = BF.inp(s.name || ''), color = BF.inp(s.color, { type: 'color', style: { width: '80px', height: '38px' } });
     const kind = BF.sel([['kitchen', '備餐站（鐵板、煎台、飲料吧…）'], ['counter', '櫃台（印顧客收據、開錢櫃）']], s.kind);
-    const pr = BF.sel([['none', '不列印，只顯示在出單看板'], ['net', '網路出單機（ESC/POS，IP:9100）'], ['win', 'Windows 印表機（USB 出單機）']], s.printer);
+    const pr = BF.sel([['none', '不列印，只顯示在出單看板'], ['net', '網路出單機（ESC/POS，IP:9100）'], ['win', '本機印表機（USB 出單機，Windows／Mac）']], s.printer);
     const addr = BF.inp(s.printer_addr || '', { placeholder: '192.168.1.100:9100' });
     const winSel = BF.sel([['', '（讀取中…）']], s.printer_addr || '');
     const paper = BF.sel([[58, '58 mm'], [80, '80 mm']], s.paper);
     const backup = BF.sel([['', '無']].concat(all.filter((x) => x.active && x.id !== s.id).map((x) => [x.id, x.name])), s.backup_id || '');
     const sort = BF.inp(s.sort || 0, { type: 'number' });
     const addrBox = h('div', {});
-    const drawAddr = () => { addrBox.innerHTML = ''; if (pr.value === 'net') addrBox.append(BF.field('出單機 IP:埠', addr, '4G／Wi-Fi 出單機請設定成區網固定 IP')); if (pr.value === 'win') addrBox.append(BF.field('Windows 印表機', winSel, '先在 Windows 安裝出單機的驅動程式')); };
+    const drawAddr = () => { addrBox.innerHTML = ''; if (pr.value === 'net') addrBox.append(BF.field('出單機 IP:埠', addr, '4G／Wi-Fi 出單機請設定成區網固定 IP')); if (pr.value === 'win') addrBox.append(BF.field('本機印表機', winSel, '先在電腦安裝出單機的驅動程式（Mac 在「系統設定 → 印表機」加入）')); };
     pr.onchange = drawAddr;
     drawAddr();
     BF.get('printers').then((list) => { winSel.innerHTML = ''; winSel.append(h('option', { value: '' }, '請選擇')); list.forEach((p) => winSel.append(h('option', { value: p }, p))); winSel.value = s.printer_addr || ''; }).catch(() => 0);
