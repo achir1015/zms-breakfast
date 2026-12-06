@@ -7,7 +7,9 @@
  */
 (function () {
   const W = window;
-  const VERSION = W.BF_WEB_VERSION || '1.0.0';
+  const IOS = W.ZMSIOS || null, AND = W.ZMSAndroid || null;          // 在 iPhone／iPad、Android App 裡
+  const VERSION = IOS ? IOS.version : AND && AND.getVersion ? AND.getVersion() : (W.BF_WEB_VERSION || '1.0.0');
+  const iosCall = (cmd, args) => W.webkit.messageHandlers.zms.postMessage({ cmd, args: args || [] });
   const APP = '資料助秘早餐店餐飲系統';
   const CREDIT = '開發：吳玉柱 先生 與 Claude AI Opus 5.5';
   const REPO = 'achir1015/zms-breakfast';
@@ -571,6 +573,8 @@
       + '<h2>' + esc(c.ticket_header || c.shop_name) + '</h2><p>取餐號碼</p><h1>' + o.no + '</h1><p>' + esc(o.kind) + (o.table_no ? ' 桌 ' + esc(o.table_no) : '') + (o.pickup_at ? '　取餐 ' + hm(o.pickup_at) : '') + '</p><hr><table>' + rows + '</table><hr>'
       + '<table><tr><td>小計</td><td class="r">' + o.subtotal + '</td></tr>' + (o.discount ? '<tr><td>折扣</td><td class="r">-' + o.discount + '</td></tr>' : '') + '<tr><td><b>合計</b></td><td class="r"><b>' + o.total + '</b></td></tr>'
       + (o.paid ? '<tr><td>' + esc(o.pay_method) + '</td><td class="r">' + o.received + '</td></tr>' : '<tr><td colspan="2">尚未付款</td></tr>') + '</table><hr><p>' + esc(o.created_at) + '</p><p>' + esc(c.ticket_footer) + '</p></body></html>';
+    if (IOS) { iosCall('print', [html]).catch((e) => console.error(e)); log('receipt', '#' + o.no); return true; }      // AirPrint
+    if (AND && AND.printHtml) { AND.printHtml(html); log('receipt', '#' + o.no); return true; }                         // Android 列印服務
     setTimeout(() => {               // 用瀏覽器列印（iPad／手機可以 AirPrint 或存成 PDF）
       const f = document.createElement('iframe');
       f.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0';
@@ -1295,12 +1299,21 @@
     need('SYS');
     const data = JSON.stringify({ app: 'zms-breakfast', version: VERSION, at: nowS(), data: Object.fromEntries(KEYS.filter((k) => k !== 'sessions').map((k) => [k, D[k]])) });
     const name = '早餐店備份_' + nowS().replace(/[-: ]/g, '').replace(/^(\d{8})(\d{6})$/, '$1_$2') + '.json';
+    log('backup', name);
+    if (IOS) {               // iPhone／iPad：傳給 App → 分享選單（存到「檔案」、LINE、AirDrop…）
+      fetch('/__save?name=' + encodeURIComponent(name), { method: 'POST', body: data }).catch((e) => console.error(e));
+      return { path: name + '（請在跳出的分享選單選「儲存到檔案」）', size: data.length };
+    }
+    if (AND && AND.saveText) {
+      const r = JSON.parse(AND.saveText(name, data));
+      if (r.status !== 'ok') throw bad('存檔失敗：' + r.message);
+      return { path: r.path, size: data.length };
+    }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
     a.download = name;
     document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
-    log('backup', name);
     return { path: name + '（已下載到這台裝置的「下載」資料夾）', size: data.length };
   }
   function restoreFile(text) {
@@ -1321,7 +1334,7 @@
       const sid = W.BF ? W.BF.sid : '';
       const u = D.sessions[sid] ? userBy(D.sessions[sid]) : null;
       const c = cfg();
-      return { ready: true, error: '', app: APP, version: VERSION, credit: CREDIT, native: false, zone: 'desk', web: true,
+      return { ready: true, error: '', app: APP, version: VERSION, platform: IOS ? 'ios' : AND ? 'android' : 'web', credit: CREDIT, native: false, zone: 'desk', web: true,
         funcs: FUNCS.map((f) => ({ id: f[0], name: f[1], desc: f[2] })), roles: ROLES, has_users: D.user.length > 0, shop: c.shop_name, training: c.training,
         user: u && u.active ? pubUser(u) : undefined };
     },
@@ -1458,11 +1471,21 @@
     async lan_set() { throw bad('線上版不能開放店內網路：請用 Windows／Mac 電腦版'); },
     async tunnel_start() { throw bad('線上版不能開外出連線：請用 Windows／Mac 電腦版'); },
     async tunnel_stop() { return API.net_info(); },
-    async update_check() { return { none: true, msg: '線上版每次開啟都會自動使用最新版本（目前 ' + VERSION + '）。電腦版請到 GitHub 發佈頁下載：https://github.com/' + REPO + '/releases' }; },
+    async update_check() {
+      if (!IOS && !AND) return { none: true, msg: '線上版每次開啟都會自動使用最新版本（目前 ' + VERSION + '）。電腦版請到 GitHub 發佈頁下載：https://github.com/' + REPO + '/releases' };
+      let rel;
+      try { const r = await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { headers: { Accept: 'application/vnd.github+json' } }); if (!r.ok) throw new Error(r.status); rel = await r.json(); } catch (e) { throw bad('無法檢查更新（請確認網路）：' + e.message); }
+      const asset = (rel.assets || []).find((x) => (IOS ? /-ios\.ipa$/ : /-android\.apk$/).test(x.name));
+      const ver = String(rel.tag_name || '').replace(/^v/i, '');
+      const num = (v) => String(v).split('.').map((x) => +x || 0).reduce((t, x) => t * 1000 + x, 0);
+      if (!asset || num(ver) <= num(VERSION)) return { none: true, msg: '目前已是最新版本（' + VERSION + '）' };
+      return { version: ver, notes: rel.body || '', page: IOS ? 'https://achir1015.github.io/zms-breakfast/ios/' : asset.browser_download_url };
+    },
     async update_install() { throw bad('線上版不需要安裝更新'); },
     async backup() { return backupFile(); },
     async restore(b) { restoreFile(b.json || ''); return {}; },
     async shortcut() { throw bad('線上版請用瀏覽器的「加入主畫面／安裝應用程式」建立捷徑'); },
+    async open_url(b) { const u = String(b.url || ''); if (!/^https:\/\//.test(u)) throw bad('網址不正確'); if (IOS) iosCall('open_url', [u]); else if (AND && AND.openUrl) AND.openUrl(u); else W.open(u, '_blank'); return {}; },
 
     // ---- 顧客線上預點（不需登入；線上版只有同一台裝置能用）
     async pub_info() {

@@ -232,8 +232,8 @@
     b.close();
     if (r.none) return BF.dialog({ title: '版本更新', body: h('p', {}, r.msg || '目前已是最新版本（' + S.state.version + '）'), buttons: [{ label: '確定', primary: true }] });
     const go = await BF.dialog({ title: '有新版本 ' + r.version, width: '560px', body: h('div', {}, h('p', {}, '目前版本 ' + S.state.version + '，最新版本 ' + r.version), h('pre', { class: 'notes' }, r.notes || '')),
-      buttons: [{ label: '稍後', value: null }, r.page ? { label: '前往發佈頁', value: 'page' } : null, BF.native && r.name ? { label: '下載並安裝', primary: true, value: 'install' } : null].filter(Boolean) });
-    if (go === 'page') BF.native ? BF.native.open_url(r.page) : window.open(r.page);
+      buttons: [{ label: '稍後', value: null }, r.page ? { label: BF.LOCAL && S.state.platform === 'ios' ? '前往安裝頁更新' : BF.LOCAL && S.state.platform === 'android' ? '下載新版 APK' : '前往發佈頁', primary: !BF.native, value: 'page' } : null, BF.native && r.name ? { label: '下載並安裝', primary: true, value: 'install' } : null].filter(Boolean) });
+    if (go === 'page') BF.native ? BF.native.open_url(r.page) : BF.LOCAL ? BF.api('open_url', { url: r.page }).catch(BF.err) : window.open(r.page);
     if (go === 'install') {
       const bb = BF.busy('下載新版中，完成後程式會自動關閉並安裝…');
       try { await BF.api('update_install', { url: r.url }); } catch (e) { bb.close(); BF.err(e); }
