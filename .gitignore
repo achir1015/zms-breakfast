@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+dist-installer/
+data/
+*.spec
+web/assets/voice/manifest.json
+.pytest_cache/

@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "breakfast-web",
+      "runtimeExecutable": "E:/早餐店餐飲系統/zms-breakfast/.venv/Scripts/python.exe",
+      "runtimeArgs": ["E:/早餐店餐飲系統/zms-breakfast/main.py", "--web", "8780"],
+      "port": 8780,
+      "url": "http://127.0.0.1:8780"
+    }
+  ]
+}
