@@ -15,8 +15,8 @@
 
 | 平台 | 狀態 |
 |---|---|
-| Windows 11 | 第一版開發中 |
-| macOS（MacBook Pro） | 之後 |
+| Windows 11 | ✅ 第一版 |
+| macOS（MacBook Pro） | ✅ 第一版（已簽章公證；USB 出單機走 CUPS） |
 | 線上版（HTML） | 之後 |
 | iPhone／iPad（線上安裝） | 之後 |
 | Android | 之後 |
