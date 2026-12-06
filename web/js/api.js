@@ -127,6 +127,18 @@
   BF.sel = (opts, value, attrs) => { const s = BF.h('select', Object.assign({ class: 'inp' }, attrs || {}), opts.map(([v, t]) => BF.h('option', { value: v }, t))); s.value = value ?? ''; return s; };
   BF.chk = (label, checked) => { const c = BF.h('input', { type: 'checkbox' }); c.checked = !!checked; return [BF.h('label', { class: 'chk' }, c, ' ', label), c]; };
 
+  // 會員規則（遊戲規則）：給顧客看，勾選同意才加入。rules＝{ver, shop, lines}；回傳 true＝同意
+  BF.rulesDialog = function (rules, o) {
+    o = o || {};
+    const [lab, c] = BF.chk(o.check || '顧客已看過並同意以上會員規則', false);
+    const btn = { label: o.ok || '同意並加入會員', primary: true, onClick: () => { if (!c.checked) { BF.toast('請先勾選「顧客已看過並同意」', 'err'); return false; } return true; } };
+    return BF.dialog({ title: '📜 ' + (rules.shop || '') + ' 會員規則' + (rules.ver > 1 ? '（第 ' + rules.ver + ' 版）' : ''), cls: 'rules-dlg', width: '620px',
+      body: h('div', { class: 'rules' }, o.intro ? h('p', { class: 'hint' }, o.intro) : null,
+        h('ol', {}, rules.lines.map((t) => h('li', {}, t))), h('div', { class: 'rules-ok' }, lab)),
+      buttons: [{ label: o.cancel || '不同意', value: false }, btn] });
+  };
+  const h = (...a) => BF.h(...a);
+
   // 簡單的提示音（新出單、叫號前的「叮咚」；不是語音）
   let actx = null;
   BF.chime = function (kind) {

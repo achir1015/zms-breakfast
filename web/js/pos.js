@@ -212,8 +212,18 @@
         const v = inp.value.replace(/\D/g, '');
         if (!/^09\d{8}$/.test(v)) return BF.toast('手機號碼要 09 開頭 10 碼', 'err');
         try {
-          let m = await BF.get('member_lookup', { phone: v });
-          if (!m) { if (!(await BF.confirm('「' + v + '」還不是會員，要直接加入會員嗎？（累積點數、下次可以「再來一份」）', '加入會員'))) return; m = await BF.api('member_quick', { phone: v }); BF.toast('已加入會員', 'ok'); }
+          let m = await BF.api('member_quick', { phone: v });
+          if (m.new) {
+            // 新會員：先把會員規則給顧客看，同意了才加入
+            if (!(await BF.rulesDialog(m.rules, { intro: '「' + v + '」還不是會員。加入會員可以累積點數、下次「再來一份」。請顧客看過以下規則：' }))) return;
+            m = await BF.api('member_quick', { phone: v, agree: 1 });
+            BF.toast('已加入會員', 'ok');
+          } else if (m.need_agree) {
+            // 舊會員還沒確認過（或規則改版）：請顧客確認一次
+            if (await BF.rulesDialog(m.rules, { intro: '會員規則有更新（或尚未確認過），請顧客看過後確認：', ok: '顧客已確認', cancel: '下次再說' })) {
+              await BF.api('member_agree', { id: m.id }); m.need_agree = false; BF.toast('已記錄顧客同意會員規則', 'ok');
+            }
+          }
           P.member = m; P.points = 0; renderMember(); renderCart();
         } catch (e) { BF.err(e); }
       };
@@ -225,6 +235,8 @@
     const m = P.member;
     const head = h('div', { class: 'row' }, h('b', {}, '💛 ' + (m.name || '會員') + '　' + m.phone), h('span', { class: 'badge ok' }, m.points + ' 點'),
       h('span', { class: 'hint' }, '來店 ' + m.visits + ' 次' + (m.days_since !== null && m.days_since !== undefined ? '，上次 ' + (m.days_since === 0 ? '今天' : m.days_since + ' 天前') : '')),
+      m.blocked ? h('span', { class: 'badge bad', title: m.block_note }, '⛔ 停止線上預點') : m.no_show ? h('span', { class: 'badge warn' }, '棄單 ' + m.no_show + ' 次') : null,
+      m.rules_at ? null : h('span', { class: 'badge warn' }, '未確認規則'),
       h('span', { class: 'spacer' }), h('button', { class: 'mini', onclick: () => { P.member = null; P.points = 0; renderMember(); renderCart(); } }, '✕'));
     box.append(head);
     if (m.note) box.append(h('div', { class: 'mnote' }, '📝 ' + m.note));

@@ -41,7 +41,15 @@ DEFAULT_CFG = {
     "online_enabled": 1,             # 開放線上預點
     "online_pay_note": "取餐時付款（現金／電子支付）",
     "online_confirm": 0,             # 線上訂單要櫃台按「接單」才送廚房（0＝自動接單）
-    "online_limit": 8,               # 同一支手機同時最多幾張未取餐的線上訂單（防惡作劇）
+    "online_limit": 2,               # 同一支手機同時最多幾張未取餐的線上訂單（防惡作劇）
+    "online_daily_max": 5,           # 同一支手機一天最多幾張線上訂單
+    "online_max_qty": 20,            # 一張線上訂單最多幾份餐點
+    "online_new_max": 300,           # 第一次線上預點（還沒有取餐付款紀錄）的金額上限（0＝不限）
+    "online_new_confirm": 1,         # 新客或棄單過的手機，線上訂單要櫃台「接單」才送廚房（可先打電話確認）
+    "noshow_minutes": 30,            # 超過取餐時間幾分鐘沒來拿、沒付款 → 列為「逾時未取」
+    "noshow_block": 2,               # 棄單累計幾次自動停止線上預點（0＝不自動停權）
+    "member_rules_ver": 1,           # 會員規則版本（改了規則要大家重新確認就加 1）
+    "member_rules_extra": "",        # 店家自訂的其他會員規則（一行一條）
     "points_per": 50,                # 每消費多少元得 1 點
     "points_value": 1,               # 1 點折抵多少元
     "member_discount": 0,            # 會員折扣（%）

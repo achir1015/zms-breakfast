@@ -136,11 +136,60 @@ def test_public_order_rules(shop):
     if now.hour == 23 and now.minute > 40:
         pytest.skip("快半夜")
     slot = shop.slots()[-1]["start"]
-    r = shop.create_order({"cust_name": "小明", "cust_phone": "0922333444", "lines": line, "pickup_at": slot}, public=True)
-    assert r["status"] == "scheduled" and r["token"]
+    with pytest.raises(BizError, match="勾選"):                    # 沒勾「會到店取餐付款」
+        shop.create_order({"cust_name": "小明", "cust_phone": "0922333444", "lines": line, "pickup_at": slot}, public=True)
+    r = shop.create_order({"cust_name": "小明", "cust_phone": "0922333444", "lines": line, "pickup_at": slot,
+                           "agree": True}, public=True)
+    assert r["status"] == "pending" and r["token"] and r["confirm"]   # 新客要店家接單
     with pytest.raises(BizError, match="額滿"):                    # 每個時段只收 1 張
-        shop.create_order({"cust_name": "小華", "cust_phone": "0922333555", "lines": line, "pickup_at": slot}, public=True)
+        shop.create_order({"cust_name": "小華", "cust_phone": "0922333555", "lines": line, "pickup_at": slot,
+                           "agree": True}, public=True)
     shop.save_cfg({"open_time": "05:30", "close_time": "13:30", "min_advance": 15, "slot_capacity": 12})
+
+
+def test_member_rules_and_no_show(shop):
+    shop.save_cfg({"open_time": "00:00", "close_time": "23:59", "min_advance": 0, "slot_capacity": 50, "slot_items": 0})
+    now = datetime.now()
+    if now.hour == 23 and now.minute > 40:
+        pytest.skip("快半夜")
+    slot = shop.slots()[-1]["start"]
+    tea = _item(shop, "無糖豆漿")
+    ice = _grp(shop, "冰熱")
+    line = [{"item_id": tea["id"], "opts": [{"g": ice["id"], "o": "熱"}]}]
+    # 櫃台加入會員：先回傳規則，同意後才建立
+    r = shop.member_quick("0955000111", "陳先生")
+    assert r["need_agree"] and r["new"] and len(r["rules"]["lines"]) >= 5
+    assert not shop.db.value("SELECT 1 FROM bf_member WHERE phone='0955000111'")
+    m = shop.member_quick("0955000111", "陳先生", agree=True)
+    assert m["rules_at"] and not m.get("need_agree")
+    with pytest.raises(BizError, match="會員規則"):
+        shop.member_save({"phone": "0955000222", "name": "林小姐"})
+    # 新客金額上限
+    big = [{"item_id": tea["id"], "qty": 15, "opts": [{"g": ice["id"], "o": "熱"}]}]
+    with pytest.raises(BizError, match="第一次"):
+        shop.create_order({"cust_name": "王", "cust_phone": "0955000333", "lines": big, "pickup_at": slot, "agree": True}, public=True)
+    # 付過款的熟客 → 不用等接單
+    a = shop.create_order({"cust_name": "王", "cust_phone": "0955000333", "lines": line, "pickup_at": slot, "agree": True}, public=True)
+    assert a["status"] == "pending"
+    shop.accept(a["id"])
+    shop.pay(a["id"], "現金", 100)
+    b = shop.create_order({"cust_name": "王", "cust_phone": "0955000333", "lines": line, "pickup_at": slot, "agree": True}, public=True)
+    assert b["status"] == "scheduled"
+    o = shop.order_get(b["id"])
+    assert o["agreed_at"] and any(x["action"] == "建立訂單" for x in o["history"])
+    # 棄單兩次 → 自動停權
+    assert shop.mark_no_show(b["id"])["no_show"] == 1
+    c = shop.create_order({"cust_name": "王", "cust_phone": "0955000333", "lines": line, "pickup_at": slot, "agree": True}, public=True)
+    assert c["status"] == "pending"                                  # 棄單過 → 要店家確認
+    res = shop.mark_no_show(c["id"])
+    assert res["no_show"] == 2 and res["blocked"]
+    with pytest.raises(BizError, match="無法線上預點"):
+        shop.create_order({"cust_name": "王", "cust_phone": "0955000333", "lines": line, "pickup_at": slot, "agree": True}, public=True)
+    assert shop.order_get(c["id"])["status"] == "void"
+    mid = shop.db.value("SELECT id FROM bf_member WHERE phone='0955000333'")
+    shop.member_block(mid, 0, reset=True)
+    assert shop.db.row("SELECT no_show, blocked FROM bf_member WHERE id=%s", (mid,)) == {"no_show": 0, "blocked": 0}
+    shop.save_cfg({"open_time": "05:30", "close_time": "13:30", "min_advance": 15, "slot_capacity": 12, "slot_items": 40})
 
 
 def test_printer_fallback_to_backup(shop):
@@ -188,3 +237,10 @@ def test_http_permissions(shop):
     code, j = call("/api/menu", headers={"X-Session": j["data"]["session"]})
     assert code == 200 and j["data"]["items"]
     srv.shutdown()
+
+
+def test_upgrade_adds_new_columns():
+    """舊版資料庫開啟時要補上新欄位（ALTER … ADD COLUMN IF NOT EXISTS）。"""
+    from bf.schema import UPGRADE_COLS, ddl
+    alters = [s for s in ddl() if s.startswith("ALTER")]
+    assert len(alters) == sum(len(v) for v in UPGRADE_COLS.values())

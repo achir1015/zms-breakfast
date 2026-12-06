@@ -16,6 +16,8 @@ from .seed import DEFAULT_CFG
 STATUS_NAMES = {"pending": "待接單", "scheduled": "預約待出單", "making": "製作中", "ready": "可取餐",
                 "done": "已取餐", "void": "作廢"}
 KINDS = ("內用", "外帶", "自取", "外送")
+ACTION_NAMES = {"order_new": "建立訂單", "pay": "結帳", "void": "作廢", "noshow": "標記未取（棄單）", "accept": "接單",
+                "status": "改狀態", "fire_now": "提前出單", "reprint": "重印", "receipt": "印收據", "bump": "完成出單"}
 PHONE_RE = re.compile(r"^09\d{8}$")
 _fire_lock = threading.Lock()
 _no_lock = threading.Lock()
@@ -48,7 +50,32 @@ class Shop(Base):
         return out
 
     RSV_KEYS = {"open_time", "close_time", "slot_minutes", "slot_capacity", "slot_items", "lead_minutes",
-                "min_advance", "online_enabled", "online_pay_note", "online_confirm", "online_limit"}
+                "min_advance", "online_enabled", "online_pay_note", "online_confirm", "online_limit",
+                "online_daily_max", "online_max_qty", "online_new_max", "online_new_confirm", "noshow_minutes",
+                "noshow_block"}
+
+    def rules(self, cfg=None):
+        """會員規則（加入會員、線上預點時顯示給顧客確認）。依目前設定自動產生，店家可再加自訂條文。"""
+        cfg = cfg or self.cfg()
+        L = ["消費每滿 %s 元累積 1 點，1 點可折抵 %s 元，結帳時告訴櫃台要用點數。" % (cfg.get("points_per"), cfg.get("points_value"))]
+        if int(cfg.get("member_discount") or 0) > 0:
+            L.append("會員消費享 %s%% 折扣。" % cfg["member_discount"])
+        L.append("線上預點請在選定的時段到店取餐並付款；超過取餐時間 %s 分鐘沒有取餐，視為「棄單」。" % cfg.get("noshow_minutes"))
+        if int(cfg.get("noshow_block") or 0) > 0:
+            L.append("棄單累計 %s 次，將停止線上預點（仍可到店點餐），請到店洽詢恢復。" % cfg["noshow_block"])
+        if int(cfg.get("online_new_max") or 0) > 0:
+            L.append("第一次線上預點金額上限 %s 元，店家可能來電確認後才製作。" % cfg["online_new_max"])
+        L.append("同一支手機同時最多 %s 張未取餐的線上訂單，一天最多 %s 張。" % (cfg.get("online_limit"), cfg.get("online_daily_max")))
+        L.append("手機號碼只用來辨識會員、累積點數與取餐聯絡，不會提供給其他人。")
+        L.append("訂單內容、下單時間、付款與點數紀錄，以本店系統紀錄為準；有疑問歡迎現場或來電查詢。")
+        for x in str(cfg.get("member_rules_extra") or "").splitlines():
+            if x.strip():
+                L.append(x.strip())
+        return dict(ver=int(cfg.get("member_rules_ver") or 1), shop=cfg.get("shop_name"), lines=L)
+
+    def _agree(self, mid, via):
+        ver = int(self.cfg().get("member_rules_ver") or 1)
+        self.db.exec("UPDATE bf_member SET rules_at=NOW(), rules_ver=%s, rules_by=%s WHERE id=%s", (ver, via[:30], mid))
 
     def save_cfg(self, vals):
         vals = {k: v for k, v in (vals or {}).items() if k in DEFAULT_CFG}
@@ -368,10 +395,28 @@ class Shop(Base):
                 raise BizError("請輸入取餐稱呼")
             if not PHONE_RE.match(phone):
                 raise BizError("請輸入正確的手機號碼（例：0912345678）")
+            if not d.get("agree"):
+                raise BizError("請先勾選「我會在時段內到店取餐並付款」並同意會員規則")
+            pm = self.db.row("SELECT * FROM bf_member WHERE phone=%s", (phone,))
+            if pm and pm["blocked"]:
+                raise BizError("這支手機目前無法線上預點（%s），歡迎直接到店點餐或來電洽詢"
+                               % (pm["block_note"] or "棄單次數過多"))
             open_n = self.db.value("SELECT COUNT(*) FROM bf_order WHERE cust_phone=%s AND day=%s AND status IN "
                                    "('pending','scheduled','making','ready')", (phone, now.date()))
-            if open_n >= int(cfg.get("online_limit") or 8):
+            if open_n >= int(cfg.get("online_limit") or 2):
                 raise BizError("這支手機今天還有 %d 張訂單沒取餐，請先取餐或洽店家" % open_n)
+            day_n = self.db.value("SELECT COUNT(*) FROM bf_order WHERE cust_phone=%s AND day=%s AND source='線上預點'",
+                                  (phone, now.date()))
+            if int(cfg.get("online_daily_max") or 0) and day_n >= int(cfg["online_daily_max"]):
+                raise BizError("這支手機今天的線上預點已達 %s 張，請直接到店或來電" % cfg["online_daily_max"])
+            qty = sum(l["qty"] for l in lines)
+            if int(cfg.get("online_max_qty") or 0) and qty > int(cfg["online_max_qty"]):
+                raise BizError("線上預點一次最多 %s 份，大量訂購請來電" % cfg["online_max_qty"])
+            # 新客：還沒有任何「付款完成」的紀錄
+            newbie = not pm or not self.db.value("SELECT 1 FROM bf_order WHERE cust_phone=%s AND paid=1 LIMIT 1", (phone,))
+            if newbie and int(cfg.get("online_new_max") or 0) and subtotal > int(cfg["online_new_max"]):
+                raise BizError("第一次線上預點金額上限 %s 元，大量訂購請來電，謝謝！" % cfg["online_new_max"])
+            risky = newbie or bool(pm and pm["no_show"])
         if phone and (public or d.get("member_phone")):
             member = self._member_by_phone(phone, cust_name)
         discount = 0
@@ -409,7 +454,7 @@ class Shop(Base):
                     raise BizError("%s 這個時段已經額滿，請選其他時段" % slot["label"])
         training = int(bool(cfg.get("training") or d.get("training")))
         lead = timedelta(minutes=int(cfg.get("lead_minutes") or 0))
-        if public and cfg.get("online_confirm"):
+        if public and (cfg.get("online_confirm") or (risky and cfg.get("online_new_confirm"))):
             status = "pending"
         elif pickup and pickup - lead > now:
             status = "scheduled"
@@ -423,12 +468,16 @@ class Shop(Base):
                 oid = self.db.exec(
                     "INSERT INTO bf_order (day, no, kind, source, table_no, status, subtotal, discount, total, "
                     "platform_fee, member_id, points_used, cust_name, cust_phone, pickup_at, note, token, training, "
-                    "created_by, created_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "created_by, created_at, client_ip, client_ua, agreed_at) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     (now.date(), no, kind, source, (d.get("table_no") or "")[:10], status, subtotal, discount, total,
                      fee, member["id"] if member else None, points_used, cust_name, phone if (public or phone) else "",
                      pickup, (d.get("note") or "").strip()[:200], token, training,
-                     "online" if public else self.uid, now))
+                     "online" if public else self.uid, now, (d.get("_ip") or "")[:45] if public else "",
+                     (d.get("_ua") or "")[:160] if public else "", now if public else None))
                 self._insert_lines(oid, lines)
+                if public and member:
+                    self._agree(member["id"], "online")
                 if points_used:
                     self.db.exec("UPDATE bf_member SET points=points-%s WHERE id=%s", (points_used, member["id"]))
                     self.db.exec("INSERT INTO bf_point_log (member_id, order_id, delta, reason, uid) VALUES "
@@ -441,6 +490,7 @@ class Shop(Base):
             self.fire(oid)
         bump_event()
         return dict(id=oid, no=no, status=status, total=total, token=token, discount=discount,
+                    confirm=bool(public and status == "pending"),
                     pickup_at=pickup.strftime("%H:%M") if pickup else "")
 
     def _insert_lines(self, oid, lines):
@@ -634,7 +684,33 @@ class Shop(Base):
                                   "ON s.id=l.station_id WHERE l.order_id=%s ORDER BY l.id", (oid,))
         o["tickets"] = self.db.rows("SELECT t.*, s.name AS station FROM bf_ticket t JOIN bf_station s "
                                     "ON s.id=t.station_id WHERE t.order_id=%s ORDER BY t.id", (oid,))
-        return _fmt_order(o)
+        # 爭議（不認帳）時的證據：誰在什麼時候做了什麼
+        o["history"] = [dict(at=r["at"].strftime("%H:%M:%S"),
+                             uid="顧客（線上）" if r["action"] == "order_new" and o["created_by"] == "online"
+                             else ("系統自動" if r["uid"] in ("", "system") else r["uid"]),
+                             action=ACTION_NAMES.get(r["action"], r["action"]),
+                             detail=r["detail"] or "") for r in self.db.rows(
+            "SELECT * FROM sys_audit_log WHERE target=%s AND at >= %s AND at < %s + INTERVAL 1 DAY ORDER BY id",
+            ("#%d" % o["no"], o["day"], o["day"]))]
+        if o.get("agreed_at"):
+            o["agreed_at"] = o["agreed_at"].strftime("%Y-%m-%d %H:%M:%S")
+        if o.get("cust_phone"):
+            mm = self.db.row("SELECT no_show, blocked, rules_at FROM bf_member WHERE phone=%s", (o["cust_phone"],))
+            if mm:
+                o["phone_no_show"], o["phone_blocked"] = mm["no_show"], mm["blocked"]
+                o["phone_paid_orders"] = int(self.db.value("SELECT COUNT(*) FROM bf_order WHERE cust_phone=%s AND paid=1",
+                                                           (o["cust_phone"],)) or 0)
+        return self._overdue(_fmt_order(o))
+
+    def _overdue(self, o, now=None, minutes=None):
+        """預約／線上單：過了取餐時間 N 分鐘還沒取餐也沒付款 → 逾時未取（可標記棄單）。"""
+        now = now or datetime.now()
+        if minutes is None:
+            minutes = int(self.cfg().get("noshow_minutes") or 30)
+        o["overdue"] = False
+        if o.get("pickup_full") and not o.get("paid") and o.get("status") in ("pending", "scheduled", "making", "ready"):
+            o["overdue"] = datetime.strptime(o["pickup_full"], "%Y-%m-%d %H:%M") + timedelta(minutes=minutes) < now
+        return o
 
     def orders(self, day=None, status="", q="", limit=400):
         self.need("POS", 1)
@@ -644,6 +720,12 @@ class Shop(Base):
             where.append("o.status IN ('pending','scheduled','making','ready')")
         elif status == "unpaid":
             where.append("o.paid=0 AND o.status<>'void'")
+        elif status == "overdue":
+            where.append("o.paid=0 AND o.status IN ('pending','scheduled','making','ready') AND o.pickup_at IS NOT NULL "
+                         "AND o.pickup_at < NOW() - INTERVAL %s MINUTE")
+            args.append(int(self.cfg().get("noshow_minutes") or 30))
+        elif status == "noshow":
+            where.append("o.no_show=1")
         elif status:
             where.append("o.status=%s")
             args.append(status)
@@ -654,7 +736,49 @@ class Shop(Base):
                             "ORDER BY l.id SEPARATOR '、') FROM bf_order_line l WHERE l.order_id=o.id AND "
                             "l.parent_id IS NULL) AS summary FROM bf_order o WHERE %s ORDER BY o.no DESC LIMIT %%s"
                             % " AND ".join(where), tuple(args) + (limit,))
-        return [_fmt_order(r) for r in rows]
+        now, mins = datetime.now(), int(self.cfg().get("noshow_minutes") or 30)
+        return [self._overdue(_fmt_order(r), now, mins) for r in rows]
+
+    def mark_no_show(self, oid, note=""):
+        """顧客沒來拿也沒付錢：訂單作廢並記一次棄單；累計到設定次數自動停止這支手機線上預點。"""
+        self.need("POS", 1)
+        o = self.db.row("SELECT * FROM bf_order WHERE id=%s", (oid,))
+        if not o or o["status"] in ("void", "done"):
+            raise BizError("找不到訂單，或訂單已完成／作廢")
+        if o["paid"]:
+            raise BizError("這張訂單已經付款，不能標記棄單")
+        cfg = self.cfg()
+        reason = "未取餐（棄單）" + ("：" + note.strip() if note and note.strip() else "")
+        out = dict(no_show=0, blocked=False)
+        with self.db.transaction():
+            self.db.exec("UPDATE bf_order SET status='void', no_show=1, void_reason=%s WHERE id=%s", (reason[:100], oid))
+            self.db.exec("UPDATE bf_ticket SET bumped_at=COALESCE(bumped_at, NOW()), bumped_by='noshow' WHERE order_id=%s",
+                         (oid,))
+            m = self.db.row("SELECT * FROM bf_member WHERE phone=%s", (o["cust_phone"],)) if o["cust_phone"] else None
+            if m:
+                if o["points_used"]:
+                    self.db.exec("UPDATE bf_member SET points=points+%s WHERE id=%s", (o["points_used"], m["id"]))
+                n = m["no_show"] + 1
+                limit = int(cfg.get("noshow_block") or 0)
+                block = bool(limit and n >= limit and not m["blocked"])
+                self.db.exec("UPDATE bf_member SET no_show=%s, blocked=IF(%s, 1, blocked), block_note=IF(%s, %s, block_note) "
+                             "WHERE id=%s", (n, block, block, "棄單 %d 次自動停權" % n, m["id"]))
+                out = dict(no_show=n, blocked=block or bool(m["blocked"]), phone=m["phone"])
+        self.log("noshow", "#%d" % o["no"], "%s %s 第%s次" % (o["cust_name"], o["cust_phone"], out["no_show"]))
+        bump_event()
+        return out
+
+    def member_block(self, mid, blocked, note="", reset=False):
+        self.need("MBR")
+        m = self.db.row("SELECT * FROM bf_member WHERE id=%s", (mid,))
+        if not m:
+            raise BizError("找不到會員")
+        blocked = bool(int(blocked))
+        if blocked and not (note or "").strip():
+            raise BizError("請輸入停權原因（顧客問起時可以說明）")
+        self.db.exec("UPDATE bf_member SET blocked=%s, block_note=%s, no_show=IF(%s, 0, no_show) WHERE id=%s",
+                     (int(blocked), (note or "").strip()[:100] if blocked else "", bool(reset), mid))
+        self.log("member_block" if blocked else "member_unblock", m["phone"], note or "")
 
     def pay(self, oid, method, received=0):
         self.need("POS", 1)
@@ -882,6 +1006,7 @@ class Shop(Base):
             f["qty"] = int(f["qty"])
         m["last_visit"] = m["last_visit"].strftime("%Y-%m-%d %H:%M") if m.get("last_visit") else ""
         m["created_at"] = m["created_at"].strftime("%Y-%m-%d") if m.get("created_at") else ""
+        m["rules_at"] = m["rules_at"].strftime("%Y-%m-%d %H:%M") if m.get("rules_at") else ""
         days = None
         if m["recent"]:
             days = (date.today() - date.fromisoformat(m["recent"][0]["day"])).days
@@ -900,6 +1025,8 @@ class Shop(Base):
             where.append("last_visit < NOW() - INTERVAL 14 DAY")
         elif segment == "new":
             where.append("created_at > NOW() - INTERVAL 7 DAY")
+        elif segment == "risk":
+            where.append("(no_show > 0 OR blocked = 1)")
         order = {"recent": "last_visit DESC", "visits": "visits DESC", "spent": "spent DESC",
                  "points": "points DESC"}.get(sort, "last_visit DESC")
         rows = self.db.rows("SELECT * FROM bf_member%s ORDER BY %s LIMIT 500"
@@ -907,6 +1034,7 @@ class Shop(Base):
         for r in rows:
             r["last_visit"] = r["last_visit"].strftime("%Y-%m-%d %H:%M") if r["last_visit"] else ""
             r["created_at"] = r["created_at"].strftime("%Y-%m-%d")
+            r["rules_at"] = r["rules_at"].strftime("%Y-%m-%d %H:%M") if r.get("rules_at") else ""
         return rows
 
     def member_get(self, mid):
@@ -933,14 +1061,41 @@ class Shop(Base):
             return int(d["id"])
         if self.db.value("SELECT 1 FROM bf_member WHERE phone=%s", (phone,)):
             raise BizError("這支手機已經是會員")
-        return self.db.exec("INSERT INTO bf_member (phone, name, note) VALUES (%s,%s,%s)",
-                            (phone, (d.get("name") or "")[:40], (d.get("note") or "")[:200]))
+        if not d.get("agree"):
+            raise BizError("請先讓顧客看過並同意會員規則")
+        mid = self.db.exec("INSERT INTO bf_member (phone, name, note) VALUES (%s,%s,%s)",
+                           (phone, (d.get("name") or "")[:40], (d.get("note") or "")[:200]))
+        self._agree(mid, self.uid)
+        self.log("member_join", phone, "同意會員規則")
+        return mid
 
-    def member_quick(self, phone, name=""):
-        """櫃台輸入手機號碼：有就帶出，沒有就直接加入會員。"""
+    def member_quick(self, phone, name="", agree=False):
+        """櫃台輸入手機號碼：有就帶出；沒有就先顯示會員規則，顧客同意（agree）後才加入。"""
         self.need("POS", 1)
+        phone = re.sub(r"\D", "", phone or "")
+        m = self.db.row("SELECT * FROM bf_member WHERE phone=%s", (phone,)) if phone else None
+        if not m and not agree:
+            if not PHONE_RE.match(phone):
+                raise BizError("手機號碼格式要像 0912345678")
+            return dict(need_agree=True, new=True, phone=phone, rules=self.rules())
         m = self._member_by_phone(phone, name)
-        return self._member_detail(m)
+        if agree:
+            self._agree(m["id"], self.uid)
+            self.log("member_join", phone, "同意會員規則")
+            m = self.db.row("SELECT * FROM bf_member WHERE id=%s", (m["id"],))
+        out = self._member_detail(m)
+        ver = int(self.cfg().get("member_rules_ver") or 1)
+        if not m["rules_at"] or m["rules_ver"] < ver:
+            out["need_agree"], out["rules"] = True, self.rules()       # 規則改版或舊會員：請顧客再確認一次
+        return out
+
+    def member_agree(self, mid):
+        self.need("POS", 1)
+        m = self.db.row("SELECT phone FROM bf_member WHERE id=%s", (mid,))
+        if not m:
+            raise BizError("找不到會員")
+        self._agree(mid, self.uid)
+        self.log("member_agree", m["phone"], "同意會員規則")
 
     def member_points(self, mid, delta, reason):
         self.need("MBR")
@@ -1047,6 +1202,10 @@ class Shop(Base):
                         "SUM(IF(status<>'void' AND training=0, total, 0)) AS revenue FROM bf_order WHERE day=%s", (today,))
         out = {k: int(v or 0) for k, v in r.items()}
         out["print_fail"] = int(self.db.value("SELECT COUNT(*) FROM bf_ticket WHERE print_status='fail' AND bumped_at IS NULL") or 0)
+        out["overdue"] = int(self.db.value(
+            "SELECT COUNT(*) FROM bf_order WHERE day=%s AND paid=0 AND status IN ('pending','scheduled','making','ready') "
+            "AND pickup_at IS NOT NULL AND pickup_at < NOW() - INTERVAL %s MINUTE",
+            (today, int(self.cfg().get("noshow_minutes") or 30))) or 0)
         out["seq"] = EVENTS["seq"]
         return out
 

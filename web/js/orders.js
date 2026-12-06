@@ -19,7 +19,7 @@
           h('span', { class: 'spacer' }), h('span', { id: 'o-sum', class: 'hint' })),
         h('div', { class: 'scroll' }, h('table', { class: 'tbl', id: 'o-tbl' })));
         const seg = $('#o-st');
-        for (const [v, t] of [['open', '未完成'], ['unpaid', '未付款'], ['ready', '可取餐'], ['done', '已取餐'], ['void', '作廢'], ['', '全部']]) seg.append(h('button', { 'data-v': v, onclick: () => { O.status = v; load(); } }, t));
+        for (const [v, t] of [['open', '未完成'], ['unpaid', '未付款'], ['overdue', '⏰ 逾時未取'], ['ready', '可取餐'], ['done', '已取餐'], ['noshow', '棄單'], ['void', '作廢'], ['', '全部']]) seg.append(h('button', { 'data-v': v, onclick: () => { O.status = v; load(); } }, t));
       }
       await load();
     },
@@ -35,9 +35,9 @@
     let sum = 0;
     for (const o of rows) {
       if (o.status !== 'void') sum += o.total;
-      t.append(h('tr', { class: 'click', onclick: () => BF.Orders.detail(o.id) },
+      t.append(h('tr', { class: 'click' + (o.overdue ? ' overdue' : ''), onclick: () => BF.Orders.detail(o.id) },
         h('td', {}, h('b', { class: 'ono' }, '#' + o.no), o.training ? h('span', { class: 'badge' }, '練習') : null),
-        h('td', {}, o.created_at.slice(0, 5), o.pickup_at ? h('div', { class: 'badge warn' }, '取 ' + o.pickup_at) : null),
+        h('td', {}, o.created_at.slice(0, 5), o.pickup_at ? h('div', { class: 'badge ' + (o.overdue ? 'bad' : 'warn') }, (o.overdue ? '⏰ 逾時 ' : '取 ') + o.pickup_at) : null),
         h('td', {}, o.kind + (o.table_no ? ' 桌' + o.table_no : '')), h('td', {}, o.source, o.cust_name ? h('div', { class: 'hint' }, o.cust_name) : null),
         h('td', { style: { maxWidth: '340px' } }, o.summary || ''), h('td', { class: 'r' }, BF.money(o.total)),
         h('td', {}, o.paid ? h('span', { class: 'ok' }, '✔ ' + o.pay_method) : o.status === 'void' ? '' : h('span', { class: 'bad' }, '未付')),
@@ -49,6 +49,7 @@
   }
   function quickBtn(o) {
     const stop = (f) => (e) => { e.stopPropagation(); f(); };
+    if (o.overdue) return h('button', { class: 'btn danger sm', onclick: stop(() => BF.Orders.noShow(o)) }, '未取（棄單）');
     if (o.status === 'pending') return h('button', { class: 'btn ok sm', onclick: stop(() => act('accept', o)) }, '接單');
     if (!o.paid && o.status !== 'void') return h('button', { class: 'btn primary sm', onclick: stop(() => BF.Orders.pay(o)) }, '結帳');
     if (o.status === 'ready') return h('button', { class: 'btn ok sm', onclick: stop(() => act('done', o)) }, '已取餐');
@@ -64,7 +65,24 @@
     } catch (e) { BF.err(e); }
   }
 
+  BF.ordersFilter = (v) => { O.status = v; };
   BF.Orders = {
+    // 顧客沒來拿也沒付錢：作廢並記一次棄單（累計到設定次數，這支手機自動停止線上預點）
+    async noShow(o) {
+      const note = BF.inp('', { placeholder: '可不填（例：打電話沒接）' });
+      const ok = await BF.dialog({ title: '#' + o.no + ' 標記「未取餐（棄單）」', width: '520px',
+        body: h('div', {}, h('p', {}, (o.cust_name || '顧客') + ' ' + (o.cust_phone || '') + '　' + BF.money(o.total) + (o.pickup_at ? '　取餐時間 ' + o.pickup_at : '')),
+          h('p', { class: 'hint' }, '訂單會作廢（不算營業額），並在這支手機記一次棄單；累計 ' + (S.cfg.noshow_block || 0) + ' 次自動停止線上預點。做好的餐點可以改賣給現場客人。'),
+          BF.field('備註', note)),
+        buttons: [{ label: '取消', value: false }, { label: '確定棄單', danger: true, value: true }] });
+      if (!ok) return false;
+      try {
+        const r = await BF.api('noshow', { id: o.id, note: note.value });
+        BF.toast('#' + o.no + ' 已標記棄單' + (r.no_show ? '（這支手機第 ' + r.no_show + ' 次）' : '') + (r.blocked ? '，已停止線上預點' : ''), r.blocked ? 'err' : 'ok');
+        BF.refreshLive(); if (S.view === 'orders') load();
+        return true;
+      } catch (e) { BF.err(e); return false; }
+    },
     async pay(o) {
       const methods = (S.cfg.pay_methods || '現金').split(',').map((s) => s.trim());
       let method = o.kind === '外送' && o.source !== '電話外送' ? '外送平台' : methods[0];
@@ -93,7 +111,16 @@
         h('div', {}, '付款：' + (o.paid ? o.pay_method + ' ' + o.paid_at : '未付款')),
         o.cust_name || o.cust_phone ? h('div', {}, '顧客：' + o.cust_name + ' ' + (o.cust_phone || '')) : null,
         o.member_id ? h('div', {}, '會員：' + (o.member_name || '') + ' ' + o.member_phone + '（得 ' + o.points_earned + ' 點' + (o.points_used ? '，用 ' + o.points_used + ' 點' : '') + '）') : null,
-        o.note ? h('div', {}, '備註：' + o.note) : null, o.void_reason ? h('div', { class: 'bad' }, '作廢原因：' + o.void_reason) : null);
+        o.note ? h('div', {}, '備註：' + o.note) : null, o.void_reason ? h('div', { class: 'bad' }, '作廢原因：' + o.void_reason) : null,
+        o.overdue ? h('div', { class: 'bad' }, '⏰ 已超過取餐時間 ' + (S.cfg.noshow_minutes || 30) + ' 分鐘，還沒取餐付款') : null,
+        o.cust_phone && o.phone_paid_orders !== undefined ? h('div', {}, '這支手機：付款完成 ' + o.phone_paid_orders + ' 次',
+          o.phone_no_show ? h('span', { class: 'badge warn' }, '棄單 ' + o.phone_no_show + ' 次') : null, o.phone_blocked ? h('span', { class: 'badge bad' }, '⛔ 已停止線上預點') : null,
+          !o.phone_paid_orders ? h('span', { class: 'badge info' }, '新客') : null) : null);
+      // 爭議（不認帳）時的證據
+      const ev = o.source === '線上預點' || (o.history && o.history.length) ? h('details', { class: 'ev', style: { marginTop: '8px' } }, h('summary', {}, '🧾 訂單紀錄與證據（顧客不認帳時可查）'),
+        o.source === '線上預點' ? h('div', {}, h('b', {}, '線上下單：'), o.created_at + '　網路位址 ' + (o.client_ip || '—'), h('br'), h('b', {}, '裝置：'), o.client_ua || '—', h('br'),
+          h('b', {}, '顧客勾選「會到店取餐付款」並同意會員規則：'), o.agreed_at || '—') : null,
+        o.history && o.history.length ? h('div', { class: 'hist' }, o.history.map((x) => h('div', {}, x.at + '　' + x.uid + '　' + x.action + (x.detail ? '　' + x.detail : '')))) : null) : null;
       const tks = h('div', { class: 'row', style: { marginTop: '8px' } }, h('b', {}, '出單：'), o.tickets.length ? o.tickets.map((t) => h('span', { class: 'badge ' + (t.print_status === 'fail' ? 'bad' : t.bumped_at ? 'ok' : 'warn'), title: t.print_error || '' },
         t.station + ' ' + (t.bumped_at ? '✔' + t.bumped_at.slice(0, 5) : '製作中') + (t.print_status === 'fail' ? ' ⚠未印' : ''))) : h('span', { class: 'hint' }, o.status === 'scheduled' ? '預約單，時間到自動出單' : '沒有需要備餐的品項'));
       const sum = h('div', { class: 'odsum' }, '小計 ' + BF.money(o.subtotal) + (o.discount ? '　折扣 -' + o.discount : '') + (o.platform_fee ? '　平台抽成 ' + o.platform_fee : ''), h('b', {}, '　應收 ' + BF.money(o.total)));
@@ -105,11 +132,12 @@
         if (['making', 'ready'].includes(o.status)) btns.push({ label: '📣 叫號', onClick: () => { BF.callNumber(o.no); return false; } });
         if (o.status === 'making') btns.push({ label: '✔ 全部做好', onClick: () => BF.api('set_status', { id: o.id, status: 'ready' }).then(() => true) });
         if (o.status === 'ready') btns.push({ label: '✅ 已取餐', cls: 'ok', onClick: () => act('done', o).then(() => true) });
+        if (!o.paid && o.cust_phone && ['pending', 'scheduled', 'making', 'ready'].includes(o.status)) btns.push({ label: '未取（棄單）', danger: !!o.overdue, onClick: () => BF.Orders.noShow(o) });
         if (!o.paid) btns.push({ label: '💰 結帳', primary: true, onClick: async () => ((await BF.Orders.pay(o)) ? true : false) });
         if (BF.can('POS', 2)) btns.splice(1, 0, { label: '作廢', danger: true, onClick: async () => { const r = await BF.prompt('作廢 #' + o.no + '（' + BF.money(o.total) + '）', '', '作廢原因（例：客人取消、點錯）'); if (!r) return false; await BF.api('void', { id: o.id, reason: r }); BF.toast('已作廢', 'ok'); BF.refreshLive(); return true; } });
       }
       btns.push({ label: '🔁 再點一份', onClick: async () => { const r = await BF.api('reorder', { id: o.id }); BF.go('pos'); r.lines.forEach((l) => BF.POS.addLine(l)); if (r.skipped.length) BF.toast('已售完或下架未加入：' + r.skipped.join('、'), 'err'); return true; } });
-      await BF.dialog({ title: '訂單 #' + o.no + '　' + o.day, width: '760px', body: h('div', {}, info, lines, sum, tks), buttons: btns });
+      await BF.dialog({ title: '訂單 #' + o.no + '　' + o.day, width: '760px', body: h('div', {}, info, lines, sum, tks, ev), buttons: btns });
       if (S.view === 'orders') load();
       if (S.view === 'rsv') BF.views.rsv.show();
     },
@@ -171,16 +199,25 @@
       slot_capacity: BF.inp(c.slot_capacity, { type: 'number' }), slot_items: BF.inp(c.slot_items, { type: 'number' }),
       lead_minutes: BF.inp(c.lead_minutes, { type: 'number' }), min_advance: BF.inp(c.min_advance, { type: 'number' }),
       online_limit: BF.inp(c.online_limit, { type: 'number' }), online_pay_note: BF.inp(c.online_pay_note),
+      online_daily_max: BF.inp(c.online_daily_max, { type: 'number' }), online_max_qty: BF.inp(c.online_max_qty, { type: 'number' }),
+      online_new_max: BF.inp(c.online_new_max, { type: 'number' }), noshow_minutes: BF.inp(c.noshow_minutes, { type: 'number' }),
+      noshow_block: BF.inp(c.noshow_block, { type: 'number' }),
     };
+    const [nc, ncC] = BF.chk('新客（還沒付款紀錄）或棄單過的手機，要櫃台「接單」才製作（可先打電話確認）', c.online_new_confirm);
     const [onl, onlC] = BF.chk('開放線上預點（客人用手機掃 QR 碼點餐、選取餐時段）', c.online_enabled);
     const [cf, cfC] = BF.chk('線上訂單要櫃台按「接單」才送廚房（不勾＝自動接單）', c.online_confirm);
     await BF.dialog({ title: '⏰ 取餐時段與線上點餐', width: '640px', body: h('div', {}, onl, cf,
       h('div', { class: 'grid2' }, BF.field('最早取餐', f.open_time), BF.field('最晚取餐', f.close_time), BF.field('每個時段長度', f.slot_minutes),
         BF.field('每個時段最多幾張單', f.slot_capacity, '避免同一時間太多人來拿，0＝不限'), BF.field('每個時段最多幾份餐', f.slot_items, '以份數控制備餐量，0＝不限'),
         BF.field('取餐前幾分鐘自動出單', f.lead_minutes, '預約單會在這個時間送進廚房'), BF.field('線上最快幾分鐘後取餐', f.min_advance), BF.field('同一手機最多幾張未取餐', f.online_limit, '防止惡作劇'),
-        BF.field('付款說明（顯示在點餐頁）', f.online_pay_note))),
+        BF.field('付款說明（顯示在點餐頁）', f.online_pay_note)),
+      h('h4', { style: { margin: '14px 0 4px' } }, '🛡 防止惡意亂點、棄單'), nc,
+      h('div', { class: 'grid2' }, BF.field('同一手機一天最多幾張', f.online_daily_max), BF.field('一張線上單最多幾份', f.online_max_qty, '大量訂購請客人來電'),
+        BF.field('新客第一次金額上限', f.online_new_max, '0＝不限'), BF.field('超過取餐時間幾分鐘算逾時未取', f.noshow_minutes),
+        BF.field('棄單幾次自動停止線上預點', f.noshow_block, '0＝不自動停權；可在熟客會員解除')),
+      h('p', { class: 'hint' }, '另外系統會：手機號碼必填、顧客要勾選「會到店取餐付款」並同意會員規則、同一網路 10 分鐘最多送 6 張、擋掉機器人亂送，並記錄下單時間／網路位址／裝置，顧客不認帳時可在訂單明細查看。')),
     buttons: [{ label: '取消', value: null }, { label: '儲存', primary: true, onClick: async () => {
-      const v = { online_enabled: onlC.checked ? 1 : 0, online_confirm: cfC.checked ? 1 : 0 };
+      const v = { online_enabled: onlC.checked ? 1 : 0, online_confirm: cfC.checked ? 1 : 0, online_new_confirm: ncC.checked ? 1 : 0 };
       for (const k in f) v[k] = f[k].value;
       S.cfg = await BF.api('cfg', v);
       BF.toast('已儲存', 'ok');

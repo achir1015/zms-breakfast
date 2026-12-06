@@ -85,7 +85,14 @@ TABLES = [
         ("last_visit", "DATETIME NULL", "最近來店"),
         ("note", "VARCHAR(200) NOT NULL DEFAULT ''", "備註（習慣、過敏）"),
         ("demo", "TINYINT NOT NULL DEFAULT 0", "範例資料"),
-        ("created_at", "DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP", "加入時間")], ["UNIQUE KEY ux_phone (phone)"]),
+        ("created_at", "DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP", "加入時間"),
+        ("no_show", "INT NOT NULL DEFAULT 0", "線上預點未取餐（棄單）次數"),
+        ("blocked", "TINYINT NOT NULL DEFAULT 0", "停止線上預點"),
+        ("block_note", "VARCHAR(100) NOT NULL DEFAULT ''", "停權原因"),
+        ("rules_at", "DATETIME NULL", "同意會員規則的時間"),
+        ("rules_ver", "INT NOT NULL DEFAULT 0", "同意的會員規則版本"),
+        ("rules_by", "VARCHAR(30) NOT NULL DEFAULT ''", "同意方式（online＝顧客自己在手機勾選，其他＝櫃台經手人）")],
+     ["UNIQUE KEY ux_phone (phone)"]),
     ("bf_point_log", "會員點數異動", [
         ("id", "BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY", "流水號"),
         ("member_id", "INT NOT NULL", "會員"),
@@ -124,7 +131,11 @@ TABLES = [
         ("fired_at", "DATETIME NULL", "送廚房出單時間"),
         ("ready_at", "DATETIME NULL", "備餐完成時間"),
         ("done_at", "DATETIME NULL", "取餐時間"),
-        ("paid_at", "DATETIME NULL", "付款時間")],
+        ("paid_at", "DATETIME NULL", "付款時間"),
+        ("no_show", "TINYINT NOT NULL DEFAULT 0", "未取餐（棄單）"),
+        ("client_ip", "VARCHAR(45) NOT NULL DEFAULT ''", "線上下單的網路位址（爭議時的證據）"),
+        ("client_ua", "VARCHAR(160) NOT NULL DEFAULT ''", "線上下單的裝置／瀏覽器"),
+        ("agreed_at", "DATETIME NULL", "顧客勾選「會到店取餐付款」與會員規則的時間")],
      ["UNIQUE KEY ux_day_no (day, no)", "KEY ix_status (status)", "KEY ix_pickup (pickup_at)", "KEY ix_token (token)",
       "KEY ix_member (member_id)"]),
     ("bf_order_line", "訂單明細", [
@@ -157,6 +168,11 @@ TABLES = [
 ]
 
 
+# 舊版資料庫要補的欄位（ALTER … ADD COLUMN IF NOT EXISTS，重複執行沒關係）
+UPGRADE_COLS = {"bf_member": ["no_show", "blocked", "block_note", "rules_at", "rules_ver", "rules_by"],
+                "bf_order": ["no_show", "client_ip", "client_ua", "agreed_at"]}
+
+
 def ddl():
     out = []
     for name, title, cols, extra in TABLES:
@@ -164,4 +180,8 @@ def ddl():
         body += ["  " + x for x in extra]
         out.append("CREATE TABLE IF NOT EXISTS `%s` (\n%s\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
                    "COLLATE=utf8mb4_unicode_ci COMMENT='%s'" % (name, ",\n".join(body), title))
+        for c, t, d in cols:
+            if c in UPGRADE_COLS.get(name, ()):
+                out.append("ALTER TABLE `%s` ADD COLUMN IF NOT EXISTS `%s` %s COMMENT '%s'"
+                           % (name, c, t, d.replace("'", "''")))
     return out

@@ -237,3 +237,14 @@ code { background: var(--bg3); padding: 1px 6px; border-radius: 4px; -webkit-use
   html, body { overflow: visible; }
   .screen, .view, .scroll { position: static; overflow: visible; }
 }
+
+/* 會員規則（加入會員時給顧客看） */
+.rules ol { margin: 8px 0 12px; padding-left: 26px; font-size: 17px; line-height: 1.7; }
+.rules li { margin-bottom: 4px; }
+.rules-ok { background: #fff4e6; border: 1px solid #ffd8a8; border-radius: 10px; padding: 10px 12px; font-size: 16px; font-weight: 700; }
+.rules-ok input { transform: scale(1.4); margin-right: 8px; }
+/* 逾時未取／棄單 */
+tr.overdue td { background: #fff0f0; }
+.ev { font-size: 13px; color: var(--fg2, #6b5a4a); line-height: 1.6; }
+.ev b { color: var(--fg); }
+.hist { max-height: 160px; overflow: auto; font-size: 13px; border: 1px solid var(--line, #eee); border-radius: 8px; padding: 6px 8px; }

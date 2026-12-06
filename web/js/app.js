@@ -120,6 +120,7 @@
     if (L.pending) box.append(chip('bad blink', '待接單 ' + L.pending, 'rsv', '線上訂單要按「接單」'));
     if (L.scheduled) box.append(chip('info', '預約 ' + L.scheduled, 'rsv', '預約自取，時間到自動出單'));
     if (L.unpaid) box.append(chip('warn', '未付款 ' + L.unpaid, 'orders', '還沒結帳的訂單'));
+    if (L.overdue) box.append(h('button', { class: 'chip bad', title: '過了取餐時間還沒來拿也沒付款：可打電話聯絡，或在今日訂單標記「未取（棄單）」', onclick: () => { BF.ordersFilter && BF.ordersFilter('overdue'); BF.go('orders'); } }, '⏰ 逾時未取 ' + L.overdue));
     if (L.print_fail) box.append(chip('bad blink', '⚠ 出單機失敗 ' + L.print_fail, 'kds', '出單機沒有回應：請看出單看板（已自動改印備援站並每分鐘重試）'));
     if (old && L.pending > (old.pending || 0)) { BF.chime('new'); BF.toast('有新的線上訂單，請到「預約自取」接單', 'ok'); }
     if (old && L.print_fail > (old.print_fail || 0)) { BF.chime('err'); BF.toast('出單機沒有回應！訂單仍會顯示在出單看板上', 'err'); }

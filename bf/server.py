@@ -333,7 +333,25 @@ def api_member_lookup(h, q, body):
 
 
 def api_member_quick(h, q, body):
-    return _sess(h, q).member_quick(body.get("phone"), body.get("name") or "")
+    return _sess(h, q).member_quick(body.get("phone"), body.get("name") or "", bool(body.get("agree")))
+
+
+def api_member_agree(h, q, body):
+    _sess(h, q).member_agree(int(body["id"]))
+    return {}
+
+
+def api_member_block(h, q, body):
+    _sess(h, q).member_block(int(body["id"]), body.get("blocked"), body.get("note") or "", bool(body.get("reset")))
+    return {}
+
+
+def api_rules(h, q, body):
+    return _sess(h, q).rules()
+
+
+def api_noshow(h, q, body):
+    return _sess(h, q).mark_no_show(int(body["id"]), body.get("note") or "")
 
 
 def api_members(h, q, body):
@@ -564,7 +582,8 @@ def api_pub_info(h, q, body):
     return dict(shop=cfg["shop_name"], phone=cfg.get("shop_phone", ""), addr=cfg.get("shop_addr", ""),
                 online=bool(cfg.get("online_enabled")), open_time=cfg["open_time"], close_time=cfg["close_time"],
                 pay_note=cfg.get("online_pay_note", ""), min_advance=cfg.get("min_advance"),
-                points_per=cfg.get("points_per"))
+                points_per=cfg.get("points_per"), rules=s.rules(cfg), new_max=int(cfg.get("online_new_max") or 0),
+                max_qty=int(cfg.get("online_max_qty") or 0))
 
 
 def api_pub_menu(h, q, body):
@@ -587,8 +606,8 @@ def api_pub_slots(h, q, body):
         if sl["past"]:
             continue
         h_, m_ = sl["start"].split(":")
-        end = _dt.datetime.now().replace(hour=int(h_), minute=int(m_)) + _dt.timedelta(minutes=int(cfg["slot_minutes"]))
-        if end <= earliest:
+        start = _dt.datetime.now().replace(hour=int(h_), minute=int(m_), second=0, microsecond=0)
+        if start < earliest - _dt.timedelta(minutes=1):     # 和下單規則一致：取餐時間（時段開始）要晚於「最快幾分鐘後」
             continue
         out.append(dict(start=sl["start"], label=sl["label"], available=sl["available"]))
     return out
@@ -601,14 +620,19 @@ def api_pub_order(h, q, body):
     if len(hits) >= 6:
         raise ApiError("送出太多次了，請稍後再試或直接打電話給店家", 429)
     RATE[ip] = hits + [now]
+    # 機器人亂送：隱藏欄位有填、或打開頁面不到 3 秒就送出 → 假裝成功但不建單
+    if body.get("website") or (isinstance(body.get("ms"), (int, float)) and body["ms"] < 3000):
+        raise BizError("送出太快了，請再確認一次餐點後送出")
     s = _pub_shop()
     slot = body.get("slot") or ""
     body = dict(kind="自取", lines=body.get("lines"), cust_name=body.get("name"), cust_phone=body.get("phone"),
-                pickup_at=slot or None, note=(body.get("note") or "")[:100])
+                pickup_at=slot or None, note=(body.get("note") or "")[:100], agree=bool(body.get("agree")),
+                _ip=ip, _ua=h.headers.get("User-Agent") or "")
     if not slot:
         raise BizError("請選擇取餐時段")
     r = s.create_order(body, public=True)
-    return dict(no=r["no"], token=r["token"], total=r["total"], pickup_at=r["pickup_at"], status=r["status"])
+    return dict(no=r["no"], token=r["token"], total=r["total"], pickup_at=r["pickup_at"], status=r["status"],
+                confirm=r.get("confirm", False))
 
 
 def api_pub_status(h, q, body):
@@ -630,7 +654,7 @@ def api_pub_status(h, q, body):
 ROUTES = {n[4:]: f for n, f in globals().items() if n.startswith("api_") and callable(f)}
 GET_OK = {"state", "users", "audit", "last_user", "pref", "cfg", "menu", "orders", "order", "kds", "board", "live",
           "slots", "scheduled", "member_lookup", "members", "member", "report", "net_info", "qr", "update_check",
-          "printers", "pub_menu", "pub_slots", "pub_status", "pub_info"}
+          "printers", "pub_menu", "pub_slots", "pub_status", "pub_info", "rules"}
 NO_SESSION = {"state", "setup", "login", "logout", "last_user"} | PUBLIC_API
 
 

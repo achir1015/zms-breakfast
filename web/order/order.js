@@ -28,7 +28,7 @@
   }
   const toast = (m) => { const t = $('#toast'); t.textContent = m; t.className = 'show'; clearTimeout(toast.t); toast.t = setTimeout(() => (t.className = ''), 3000); };
 
-  const S = { info: null, menu: null, items: {}, groups: {}, cart: [], cat: null };
+  const S = { info: null, menu: null, items: {}, groups: {}, cart: [], cat: null, t0: Date.now() };
   const MY = 'bf_my_orders', ME = 'bf_me';
   const myOrders = () => { try { return JSON.parse(localStorage.getItem(MY) || '[]'); } catch (e) { return []; } };
   const saveMy = (list) => localStorage.setItem(MY, JSON.stringify(list.slice(0, 10)));
@@ -182,11 +182,17 @@
     let slot = '';
     const me = (() => { try { return JSON.parse(localStorage.getItem(ME) || '{}'); } catch (e) { return {}; } })();
     const name = h('input', { class: 'inp', placeholder: '稱呼（例如：王小姐）', maxlength: 20, value: me.name || '' });
-    const phone = h('input', { class: 'inp', placeholder: '手機（熟客會員可累積點數）', inputmode: 'tel', maxlength: 15, value: me.phone || '' });
+    const phone = h('input', { class: 'inp', placeholder: '手機（必填：取餐聯絡、累積點數）', inputmode: 'tel', maxlength: 15, value: me.phone || '' });
     const note = h('input', { class: 'inp', placeholder: '整張單備註（可不填）', maxlength: 60 });
     const send = h('button', { class: 'primary wide' }, '確認送出');
-    body.append(h('h3', {}, '🧾 我的點餐'), cl, total, h('h3', {}, '⏰ 取餐時間'), slotBox, h('h3', {}, '🙋 取餐人'), name, phone, note,
-      S.info.pay_note ? h('p', { class: 'hint' }, S.info.pay_note) : null, send);
+    // 會員規則（遊戲規則）＋到店取餐付款承諾：勾選才能送出
+    const agree = h('input', { type: 'checkbox', id: 'agree' });
+    const rulesLink = h('a', { href: '#', onclick: (e) => { e.preventDefault(); showRules(); } }, '會員規則');
+    const trap = h('input', { class: 'trap', name: 'website', tabindex: '-1', autocomplete: 'off', 'aria-hidden': 'true' });   // 機器人才會填
+    body.append(h('h3', {}, '🧾 我的點餐'), cl, total, h('h3', {}, '⏰ 取餐時間'), slotBox, h('h3', {}, '🙋 取餐人'), name, phone, note, trap,
+      S.info.pay_note ? h('p', { class: 'hint' }, S.info.pay_note) : null,
+      S.info.new_max ? h('p', { class: 'hint' }, '第一次線上預點上限 ' + money(S.info.new_max) + '，店家確認後才開始製作（可能會打電話確認）。') : null,
+      h('label', { class: 'agree' }, agree, h('span', {}, '我會在選定的時段到店取餐並付款，並同意本店的 ', rulesLink, '（棄單累計會停止線上預點）。')), send);
     sheet(body);
     try {
       const slots = await api('pub_slots');
@@ -203,16 +209,19 @@
       if (!slot) return toast('請選擇取餐時間');
       if (!name.value.trim()) return toast('請輸入稱呼，取餐時方便確認');
       const ph = phone.value.replace(/\D/g, '');
-      if (ph && !/^09\d{8}$/.test(ph)) return toast('手機號碼格式不正確（09 開頭共 10 碼）');
+      if (!/^09\d{8}$/.test(ph)) return toast('請輸入手機號碼（09 開頭共 10 碼），取餐聯絡與累積點數用');
+      if (!agree.checked) { showRules(agree); return; }
       send.disabled = true; send.textContent = '送出中…';
       try {
         const lines = S.cart.map((l) => ({ item_id: l.item_id, qty: l.qty, opts: l.opts, note: l.note, combo: l.combo }));
-        const r = await api('pub_order', { lines, slot, name: name.value.trim(), phone: ph, note: note.value.trim() });
+        const r = await api('pub_order', { lines, slot, name: name.value.trim(), phone: ph, note: note.value.trim(), agree: true, website: trap.value, ms: Date.now() - S.t0 });
         localStorage.setItem(ME, JSON.stringify({ name: name.value.trim(), phone: ph }));
         saveMy([{ t: r.token, no: r.no, at: r.pickup_at, day: new Date().toDateString() }].concat(myOrders()));
+        myBadge();
         S.cart = []; bar();
         $('#sheet .x').click();
-        status(r.token);
+        await status(r.token);
+        if (r.confirm) toast('已送出！店家確認後就會開始製作');
       } catch (e) { toast(e.message); send.disabled = false; send.textContent = '確認送出'; }
     };
   }
@@ -245,11 +254,42 @@
     return close;
   }
 
+  // 「我的訂單」按鈕上顯示今天訂了幾張；有餐點好了就變綠色提醒
+  const todayMine = () => myOrders().filter((x) => x.day === new Date().toDateString());
+  let badgeTimer = null, lastMine = [];
+  async function myBadge() {
+    const list = todayMine(), btn = $('#my');
+    lastMine = list;
+    btn.hidden = !list.length;
+    if (!list.length) return;
+    btn.innerHTML = '';
+    btn.append('我的訂單 ', h('span', { class: 'badge' }, String(list.length)));
+    let ready = 0;
+    await Promise.all(list.map(async (x) => {
+      try { const o = await api('pub_status', null, { t: x.t }); x.status = o.status; if (o.status === 'ready') ready++; } catch (e) { /* 查不到就略過 */ }
+    }));
+    btn.classList.toggle('ready', ready > 0);
+    if (ready) btn.lastChild.textContent = ready + ' 可取餐';
+    clearTimeout(badgeTimer);
+    if (list.some((x) => x.status !== 'done' && x.status !== 'void')) badgeTimer = setTimeout(myBadge, 20000);
+  }
+
+  // 會員規則：可以單獨看；從送出按鈕打開時，按「我同意」會幫忙勾選
+  function showRules(box) {
+    const R = S.info.rules || { lines: [] };
+    const wrap = h('div', { class: 'rules' }, h('h3', {}, '📜 ' + (R.shop || '') + ' 會員規則'), h('ol', {}, R.lines.map((t) => h('li', {}, t))));
+    const prev = $('#sheet').hidden ? null : $('.sheet-body').firstChild;
+    const back = () => { if (prev) { const b = $('.sheet-body'); b.innerHTML = ''; b.append(prev); } else $('#sheet .x').click(); };
+    wrap.append(h('button', { class: 'primary wide', onclick: () => { if (box) box.checked = true; back(); } }, box ? '我同意，回到訂單' : '我知道了'));
+    if (prev) { const b = $('.sheet-body'); b.innerHTML = ''; b.append(wrap); b.parentNode.scrollTop = 0; } else sheet(wrap);
+  }
+
   function mine() {
-    const list = myOrders().filter((x) => x.day === new Date().toDateString());
-    const body = h('div', {}, h('h3', {}, '我今天的訂單'));
+    const list = lastMine.length ? lastMine : todayMine();
+    const body = h('div', {}, h('h3', {}, '我今天的訂單（' + list.length + ' 張）'));
     if (!list.length) body.append(h('p', { class: 'hint' }, '今天還沒有訂單'));
-    for (const x of list) body.append(h('button', { class: 'btn wide', onclick: () => status(x.t) }, '#' + x.no + '　取餐 ' + (x.at || '')));
+    const NAME = { pending: '等店家確認', scheduled: '已排程', making: '製作中', ready: '✅ 可取餐', done: '已取餐', void: '已取消' };
+    for (const x of list) body.append(h('button', { class: 'btn wide' + (x.status === 'ready' ? ' ready' : ''), onclick: () => status(x.t) }, '#' + x.no + '　取餐 ' + (x.at || '') + (x.status ? '　' + (NAME[x.status] || '') : '')));
     sheet(body);
   }
 
@@ -269,9 +309,8 @@
       $('#list').innerHTML = '';
       $('#list').append(h('p', { class: 'loading bad' }, e.message), h('button', { class: 'btn wide', onclick: () => location.reload() }, '重新整理'));
     }
-    const my = myOrders().filter((x) => x.day === new Date().toDateString());
-    $('#my').hidden = !my.length;
     $('#my').onclick = mine;
+    myBadge();
     $('#goBtn').onclick = checkout;
     $('#cartBtn').onclick = () => { const r = h('div', {}); cartList(r); sheet(h('div', {}, h('h3', {}, '🧾 我的點餐'), r, h('button', { class: 'primary wide', onclick: checkout }, '選時段送出 ›'))); };
     const t = new URLSearchParams(location.search).get('t');

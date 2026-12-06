@@ -32,8 +32,10 @@ VOICE_URL = "https://achir1015.github.io/xiaoke-tts/voices/%s.mp3" % VOICE_ID
 UA = "zms-breakfast/1.0 (voice tutorial builder)"
 
 # 叫號片段：組合成「來賓 二十三 號，餐點好了，請到櫃台取餐」（web/js/kds.js 的 digitsOf）
-CALL = {"call-pre": "來賓", "d0": "零", "d1": "一", "d2": "二", "d3": "三", "d4": "四", "d5": "五", "d6": "六",
-        "d7": "七", "d8": "八", "d9": "九", "d10": "十", "d100": "百", "call-post": "號，餐點好了，請到櫃台取餐。"}
+CALL = {"call-pre": "來賓", "call-post": "號，餐點好了，請到櫃台取餐。"}
+# 數字一個字一個字唸很不穩（常多唸一個音）→ 一次唸完整串，再依停頓切成 12 段
+DIGITS = ["d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "d10", "d100"]
+DIGITS_TEXT = "零，一，二，三，四，五，六，七，八，九，十，百。"
 
 
 def token():
@@ -160,7 +162,9 @@ def main():
                     dur = float(subprocess.run([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-show_entries",
                                                 "format=duration", "-of", "csv=p=0", path],
                                                capture_output=True, text=True).stdout or 0)
-                    if dur > max(4.0, len(text) * 0.4):
+                    # 叫號的單一數字只能有一個音（IndexTTS 偶爾會多唸一個字）
+                    limit = 0.8 if key.startswith("call/d") else max(4.0, len(text) * 0.4)
+                    if dur > limit:
                         os.remove(path)
                         raise RuntimeError("語音長度異常（%.1f 秒），重新產生" % dur)
                     break
@@ -175,7 +179,62 @@ def main():
             json.dump(done, open(MANIFEST, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
             n += 1
             print("ok", key, os.path.getsize(path))
+    n += make_digits(done)
     print("新產生", n, "句")
+
+
+def make_digits(done):
+    h = hashlib.sha1(("indextts2.5:" + VOICE_ID + DIGITS_TEXT).encode("utf-8")).hexdigest()
+    paths = [os.path.join(OUT, "call", d + ".mp3") for d in DIGITS]
+    if done.get("call/digits") == h and all(os.path.isfile(p) for p in paths):
+        return 0
+    ff = ffmpeg()
+    for k in range(6):
+        tmp = tempfile.mkdtemp(prefix="bfdig-")
+        try:
+            raw = os.path.join(tmp, "raw.wav")
+            norm = os.path.join(tmp, "norm.wav")
+            open(raw, "wb").write(synth(DIGITS_TEXT))
+            subprocess.run([ff, "-y", "-loglevel", "error", "-i", raw, "-af", "loudnorm=I=-16", "-ac", "1", "-ar", "24000", norm], check=True)
+            total = float(subprocess.run([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                          "-of", "csv=p=0", norm], capture_output=True, text=True).stdout or 0)
+            segs = None
+            for noise, gap in ((-35, 0.12), (-32, 0.1), (-38, 0.15), (-30, 0.08)):
+                log = subprocess.run([ff, "-hide_banner", "-i", norm, "-af", "silencedetect=noise=%ddB:d=%.2f" % (noise, gap), "-f", "null", "-"],
+                                     capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
+                starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", log)]
+                ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]
+                # 有聲音的區段＝前一個靜音結束 → 下一個靜音開始
+                bounds, cur = [], 0.0
+                for st, en in zip(starts, ends + [total] * (len(starts) - len(ends))):
+                    if st - cur > 0.08:
+                        bounds.append((cur, st))
+                    cur = en
+                if total - cur > 0.08:
+                    bounds.append((cur, total))
+                if len(bounds) == len(DIGITS) and all(b - a < 0.9 for a, b in bounds):
+                    segs = bounds
+                    break
+            if not segs:
+                raise RuntimeError("切不出 12 個數字，重新產生")
+            for (a, b), p in zip(segs, paths):
+                # -ss 放在 -i 前面：時間從 0 開始算，淡出位置才會對
+                a0 = max(0, a - 0.03)
+                dur = b + 0.06 - a0
+                subprocess.run([ff, "-y", "-loglevel", "error", "-ss", "%.3f" % a0, "-t", "%.3f" % dur, "-i", norm,
+                                "-af", "afade=t=out:st=%.3f:d=0.04" % max(0, dur - 0.04), "-ac", "1", "-ar", "24000", "-b:a", "64k", p], check=True)
+            done["call/digits"] = h
+            json.dump(done, open(MANIFEST, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+            print("ok call/digits", ["%.2f" % (b - a) for a, b in segs])
+            return len(DIGITS)
+        except Exception as e:
+            print("retry call/digits", e)
+            if re.search(r"quota|exceeded|runs limit", str(e), re.I):
+                raise SystemExit("免費 GPU 額度用完了，請稍後再執行")
+            time.sleep(5 + k * 3)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    raise SystemExit("數字叫號語音產生失敗")
 
 
 if __name__ == "__main__":
