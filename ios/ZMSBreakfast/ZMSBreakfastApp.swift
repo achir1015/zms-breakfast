@@ -75,7 +75,13 @@ final class Web: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate
                   R.nav = nr ? { top: Math.round(nr.top), h: Math.round(nr.height), hit: !!(document.elementFromPoint(40, nr.top + nr.height / 2) || {}).closest && !!document.elementFromPoint(40, nr.top + nr.height / 2).closest('nav') } : null;
                   var tb = document.querySelector('.topbar'); R.topbarPadTop = tb && getComputedStyle(tb).paddingTop;
                   await new Promise(function (ok) { setTimeout(ok, 800); });
-                  window.webkit.messageHandlers.zms.postMessage({ cmd: 'selftest', args: [JSON.stringify(R)] });
+                  await window.webkit.messageHandlers.zms.postMessage({ cmd: 'selftest', args: [JSON.stringify(R)] });
+                  // 印收據：叫 AirPrint 後整個畫面截圖（看列印視窗有沒有出來）
+                  if (R.order && R.order.id) {
+                    try { R.receipt = await BF.api('receipt', { id: R.order.id }); } catch (e) { R.receipt = 'ERR ' + (e && e.message || e); }
+                    await new Promise(function (ok) { setTimeout(ok, 3000); });
+                    window.webkit.messageHandlers.zms.postMessage({ cmd: 'winshot', args: [JSON.stringify(R)] });
+                  }
                 } catch (e) { console.error(e); } }, 4000);
                 """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
@@ -172,6 +178,17 @@ final class Web: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate
             try? s(0).write(to: docs.appendingPathComponent("selftest.json"), atomically: true, encoding: .utf8)
             view.takeSnapshot(with: nil) { img, _ in
                 try? img?.pngData()?.write(to: docs.appendingPathComponent("selftest.png"))
+            }
+            replyHandler(true, nil)
+        case "winshot" where ProcessInfo.processInfo.arguments.contains("-autotest"):
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            try? s(0).write(to: docs.appendingPathComponent("selftest2.json"), atomically: true, encoding: .utf8)
+            let wins = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+            if let first = wins.first {
+                let img = UIGraphicsImageRenderer(bounds: first.bounds).image { _ in
+                    for w in wins where !w.isHidden { w.drawHierarchy(in: w.frame, afterScreenUpdates: true) }
+                }
+                try? img.pngData()?.write(to: docs.appendingPathComponent("selftest-print.png"))
             }
             replyHandler(true, nil)
         default:
