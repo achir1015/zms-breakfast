@@ -1,5 +1,5 @@
 /* 各畫面版面 */
-.topbar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: linear-gradient(90deg, var(--tb1), var(--tb2)); color: #fff; flex: none; min-height: 52px; }
+.topbar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; padding-top: calc(6px + env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); background: linear-gradient(90deg, var(--tb1), var(--tb2)); color: #fff; flex: none; min-height: 52px; }
 .tb-logo { width: 38px; height: 38px; border-radius: 9px; }
 .tb-title { display: flex; flex-direction: column; line-height: 1.15; }
 .tb-title b { font-size: 18px; }
