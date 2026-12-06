@@ -78,19 +78,35 @@
   };
   G.stop = function () { if (cur) { cur.stop = true; stopVoice(cur); if (cur.wake) cur.wake(); } };
 
+  // 說明框放在目標旁邊「有空間的那一側」，而且一定留在畫面內（窄視窗、150%／175% 縮放也一樣）
+  let last = null;
+  window.addEventListener('resize', () => { if (last && last.bubble.isConnected) place(last.hole, last.bubble, last.el); });
   function place(hole, bubble, el) {
+    last = { hole, bubble, el };
     const z = BF.Z();
     const W = window.innerWidth / z, H = window.innerHeight / z;
-    const r = el ? BF.rect(el) : { left: W / 2 - 100, top: H / 2 - 50, width: 200, height: 100 };
-    const pad = 6;
+    const r = el && el.isConnected ? BF.rect(el) : { left: W / 2 - 100, top: H / 2 - 50, width: 200, height: 100 };
+    const pad = 6, gap = 16;
     Object.assign(hole.style, { left: r.left - pad + 'px', top: r.top - pad + 'px', width: r.width + pad * 2 + 'px', height: r.height + pad * 2 + 'px' });
-    const bw = Math.min(370, W - 20), bh = bubble.offsetHeight || 150;
-    let x = r.left + r.width + 16, y = r.top;
-    if (x + bw > W - 10) x = r.left - bw - 16;
-    if (x < 10) { x = Math.min(W - bw - 10, Math.max(10, r.left)); y = r.top + r.height + 14; if (y + bh > H - 10) y = Math.max(10, r.top - bh - 14); }
-    if (r.height > H * 0.6) { x = Math.min(W - bw - 20, r.left + r.width / 2 - bw / 2); y = r.top + 20; }
-    y = Math.max(10, Math.min(H - bh - 10, y));
-    Object.assign(bubble.style, { left: x + 'px', top: y + 'px', width: bw + 'px' });
+    const bw = Math.max(220, Math.min(370, W - 20));
+    bubble.style.width = bw + 'px';                       // 先定寬度再量高度
+    const bh = bubble.offsetHeight || 150;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const tall = r.height > H * 0.6;
+    let x, y;
+    if (r.left + r.width + gap + bw <= W - 10) {           // 右邊放得下
+      x = r.left + r.width + gap; y = tall ? r.top + 30 : r.top + r.height / 2 - bh / 2;
+    } else if (r.left - gap - bw >= 10) {                  // 左邊放得下
+      x = r.left - gap - bw; y = tall ? r.top + 30 : r.top + r.height / 2 - bh / 2;
+    } else {                                               // 左右都不夠：放上面或下面
+      x = r.left + r.width / 2 - bw / 2;
+      if (r.top + r.height + gap + bh <= H - 10) y = r.top + r.height + gap;
+      else if (r.top - gap - bh >= 10) y = r.top - gap - bh;
+      else y = H - bh - 10;                                // 目標很大：疊在下方
+    }
+    x = clamp(x, 10, Math.max(10, W - bw - 10));
+    y = clamp(y, 10, Math.max(10, H - bh - 10));
+    Object.assign(bubble.style, { left: x + 'px', top: y + 'px' });
   }
   function stopVoice(me) {
     if (me.audio) { me.audio.pause(); if (me.audio.onended) me.audio.onended(); me.audio = null; }
