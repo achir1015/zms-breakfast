@@ -8,3 +8,4 @@ data/
 *.spec
 web/assets/voice/manifest.json
 .pytest_cache/
+dist-mac/
