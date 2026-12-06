@@ -9,3 +9,5 @@ data/
 web/assets/voice/manifest.json
 .pytest_cache/
 dist-mac/
+docs/*
+!docs/ios/

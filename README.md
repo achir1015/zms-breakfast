@@ -17,7 +17,7 @@
 |---|---|
 | Windows 11 | ✅ 第一版 |
 | macOS（MacBook Pro） | ✅ 第一版（已簽章公證；USB 出單機走 CUPS） |
-| 線上版（HTML） | 之後 |
+| 線上版（HTML） | ✅ https://achir1015.github.io/zms-breakfast/ （免安裝；資料只存在這台裝置的瀏覽器，不能連出單機與別的手機） |
 | iPhone／iPad（線上安裝） | 之後 |
 | Android | 之後 |
 
@@ -31,10 +31,12 @@ python -m venv .venv
 .venv\Scripts\python -m pytest -q tests   # 測試
 .venv\Scripts\python tools\make_voice.py  # 真人語音（需要 data\hf_token.txt）
 .venv\Scripts\python tools\build_windows.py   # 安裝檔 → dist-installer\
+.venv\Scripts\python tools\make_pages.py      # 線上版 → docs\（推送到 main 後 GitHub Actions 自動部署）
 ```
 
 - 資料庫：內建 MariaDB（埠 3678，資料庫 zms_breakfast），資料在 `%LOCALAPPDATA%\ZMSBreakfast`。
 - 畫面：純 JavaScript（`web/`）；顧客線上預點頁在 `web/order/`。
+- 線上版：`web/js/local.js` 把 `bf/shop.py` 的業務規則移植成 JavaScript，資料存在瀏覽器 IndexedDB（同一台裝置的多個分頁共用）。
 - 店內網路：平板開 `http://店裡電腦IP:8686/`（出單看板 `?view=kds`、叫號螢幕 `?view=board`、顧客點餐 `/order/`）。
 - 語音：IndexTTS-2.5（Hugging Face 免費 Space）照真人樣本聲音產生，不是機器人語音。
 - 第三方：MariaDB（GPL）、pywebview（BSD）、qrcode（BSD）、思源黑體（OFL，只用於圖示）。

@@ -18,6 +18,7 @@
   };
   const money = (n) => '$' + Math.round(n || 0).toLocaleString('en-US');
   async function api(name, body, q) {
+    if (window.BF_PUB) return window.BF_PUB(name, body, q);      // 線上版：同一台裝置的本機資料
     let r;
     try {
       r = await fetch('/api/' + name + (q ? '?' + new URLSearchParams(q) : ''), body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
@@ -120,7 +121,7 @@
           if (it.sold_out) return;
           line.combo[i] = { item_id: it.id, opts: [] };
           row.querySelectorAll('.chip').forEach((x) => x.classList.remove('on')); b.classList.add('on');
-          sub.innerHTML = ''; sub.append(optBlock(it, line.combo[i].opts));
+          sub.innerHTML = ''; sub.append(...optBlock(it, line.combo[i].opts));
           calc();
         };
         row.append(b);
@@ -128,7 +129,7 @@
       box.append(row, sub);
       body.append(box);
     });
-    body.append(optBlock(item, line.opts));
+    body.append(...optBlock(item, line.opts));
     const note = h('input', { class: 'inp', placeholder: '備註（例如：醬少一點）', maxlength: 40 });
     body.append(note);
     body.addEventListener('change', calc);
@@ -304,6 +305,7 @@
       $('#shop').textContent = info.shop;
       $('#sub').textContent = '營業 ' + info.open_time + '～' + info.close_time + (info.min_advance ? '・最快 ' + info.min_advance + ' 分鐘後取餐' : '');
       if (!info.online) { const c = $('#closed'); c.hidden = false; c.textContent = '店家目前暫停線上點餐，菜單僅供參考，歡迎直接到店或來電。'; }
+      else if (info.web) { const c = $('#closed'); c.hidden = false; c.textContent = '線上版試用：這個點餐頁只連到「這台裝置」瀏覽器裡的店家資料（送出的訂單會出現在同一台裝置的櫃台與出單看板）。要讓客人用自己的手機掃碼預點，請使用電腦版。'; }
       render();
     } catch (e) {
       $('#list').innerHTML = '';

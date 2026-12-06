@@ -19,7 +19,7 @@
       grid.append(card('🎓', '虛擬測試範例與練習', '載入「晨光早餐店」範例菜單與 30 天營業紀錄；尖峰模擬每幾秒自動來一張單，練習看板與叫號；練習模式的訂單不列入報表。',
         [sys2 ? B('載入範例', St.loadDemo, 'primary') : null, B('🏃 尖峰模擬', rushDialog, 'info'), sys2 ? B(S.cfg.training ? '關閉練習模式' : '開啟練習模式', toggleTraining) : null, sys2 ? B('清除範例／練習單', clearDemo) : null]));
       if (sys1) grid.append(card('👥', '使用者與權限', '老闆、櫃台、廚房、外場各自的帳號；廚房人員可以指定預設工作站，登入直接看那一站的出單。', [B('使用者', users, 'primary'), B('操作紀錄', audit)]));
-      if (sys2) grid.append(card('💾', '備份與還原', '每天打烊後備份一次（也可以存到隨身碟）。資料在：%LOCALAPPDATA%\\ZMSBreakfast', [B('立即備份', backup, 'primary'), BF.native ? B('還原…', restore) : null]));
+      if (sys2) grid.append(card('💾', '備份與還原', BF.WEB ? '線上版的資料只存在這台裝置的瀏覽器裡（清除瀏覽器資料會不見）：請常備份，備份檔會下載成 .json 檔。' : '每天打烊後備份一次（也可以存到隨身碟）。資料在：%LOCALAPPDATA%\\ZMSBreakfast', [B('立即備份', backup, 'primary'), BF.native || BF.WEB ? B('還原…', restore) : null]));
       grid.append(card('⬆', '版本更新', '從 GitHub 檢查有沒有新版本，一鍵下載安裝（資料不會被刪除）。', [B('檢查更新', St.update, 'primary'), BF.native ? B('🖥 建立桌面捷徑', shortcut) : null]));
       grid.append(card('ℹ', '關於與語音教學', '使用說明、真人語音動態教學、版本資訊。', [B('🔊 語音教學', () => BF.Guide.menu(), 'info'), B('關於', St.about)]));
       root.append(h('div', { class: 'scroll' }, grid));
@@ -93,6 +93,15 @@
     try { n = await BF.get('net_info'); } catch (e) { return BF.err(e); }
     const body = h('div', { class: 'netdlg' });
     const sys2 = BF.can('SYS', 2);
+    if (n.web) {             // 線上版：資料在這台裝置的瀏覽器裡，別的平板／手機連不進來
+      const link = (title, key, desc) => h('div', { class: 'qr card' }, h('b', {}, title), h('a', { href: n.urls[key], target: '_blank', rel: 'noopener', class: 'btn' }, '在新分頁開啟'), h('small', { class: 'hint' }, desc));
+      body.append(h('h3', {}, '線上版的使用方式'),
+        h('p', { class: 'hint' }, '線上版的資料只存在「這台裝置」的瀏覽器裡，不會上傳到任何伺服器，所以別的平板、手機連不進來。同一台裝置可以開好幾個分頁一起用（例如電腦接第二螢幕放叫號）：'),
+        h('div', { class: 'qrs' }, link('🔥 出單看板', 'kds', '登入後只看出單'), link('📣 叫號螢幕', 'board', '拖到第二螢幕、按全螢幕'), link('🧾 顧客點餐頁（試用）', 'order', '在這台裝置體驗顧客怎麼預點')),
+        h('p', { class: 'hint' }, '要讓廚房平板、客人的手機掃 QR 碼點餐、接網路／USB 出單機，請安裝 Windows 或 Mac 電腦版（店內網路、Cloudflare 外出連線、出單機備援都在電腦版）。'),
+        h('p', {}, h('a', { href: 'https://github.com/achir1015/zms-breakfast/releases/latest', target: '_blank', rel: 'noopener' }, '⬇ 下載電腦版')));
+      return BF.dialog({ title: '📱 店內網路與線上點餐', width: '820px', body, buttons: [{ label: '關閉', value: null }] });
+    }
     const draw = () => {
       body.innerHTML = '';
       const port = BF.inp(n.port, { type: 'number', style: { width: '100px' } });
@@ -196,12 +205,25 @@
     try { const r = await BF.api('backup', {}); b.close(); const ok = await BF.dialog({ title: '備份完成', body: h('div', {}, h('p', {}, '已備份到：'), h('code', {}, r.path), h('p', { class: 'hint' }, '大小 ' + Math.round(r.size / 1024) + ' KB。建議再複製一份到隨身碟或雲端硬碟。')), buttons: [BF.native ? { label: '📂 打開資料夾', value: 'open' } : null, { label: '確定', primary: true, value: true }].filter(Boolean) }); if (ok === 'open') BF.native.reveal(r.path); } catch (e) { b.close(); BF.err(e); }
   }
   async function restore() {
+    if (BF.WEB) return restoreWeb();
     const p = await BF.native.pick_file('backup');
     if (!p) return;
     if (!(await BF.confirm('用「' + p + '」還原？目前所有資料會被備份檔的內容取代！', '還原', true))) return;
     const b = BF.busy('還原中…');
     try { await BF.api('restore', { path: p }); BF.toast('還原完成，請重新登入', 'ok'); setTimeout(() => location.reload(), 1200); } catch (e) { BF.err(e); }
     b.close();
+  }
+  function restoreWeb() {
+    const inp = h('input', { type: 'file', accept: '.json,application/json' });
+    inp.onchange = async () => {
+      const f = inp.files[0];
+      if (!f) return;
+      if (!(await BF.confirm('用「' + f.name + '」還原？這台裝置目前所有資料會被備份檔的內容取代！', '還原', true))) return;
+      const b = BF.busy('還原中…');
+      try { await BF.api('restore', { json: await f.text() }); BF.toast('還原完成，請重新登入', 'ok'); setTimeout(() => location.reload(), 1200); } catch (e) { BF.err(e); }
+      b.close();
+    };
+    inp.click();
   }
   St.update = async function () {
     const b = BF.busy('檢查更新…');

@@ -7,6 +7,13 @@
       "runtimeArgs": ["E:/早餐店餐飲系統/zms-breakfast/main.py", "--web", "8780"],
       "port": 8780,
       "url": "http://127.0.0.1:8780"
+    },
+    {
+      "name": "breakfast-pages",
+      "runtimeExecutable": "E:/早餐店餐飲系統/zms-breakfast/.venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "http.server", "8791", "--bind", "127.0.0.1", "--directory", "E:/早餐店餐飲系統/zms-breakfast/docs"],
+      "port": 8791,
+      "url": "http://localhost:8791"
     }
   ]
 }
